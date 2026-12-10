@@ -9,6 +9,8 @@ import {
   fireConfetti,
   setMuted,
   isMuted,
+  setTtsEngine,
+  getTtsEngine,
 } from './utils/sound.js'
 
 const STORAGE_KEY = 'little_explorer_state_v1'
@@ -980,6 +982,16 @@ function openParentModal() {
         <input type="checkbox" id="chkAutoSpeak" ${state.autoSpeak ? 'checked' : ''} style="width:18px;height:18px;accent-color:var(--orange);" />
         新题目自动语音读题（推荐一年级孩子开启）
       </label>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+        <span style="font-size:13px;font-weight:700;color:var(--ink);">🎙️ 读题语音引擎：</span>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <select id="selTtsEngine" class="subj-pill" style="cursor:pointer;padding:6px 12px;">
+            <option value="online" ${getTtsEngine() === 'online' ? 'selected' : ''}>温柔真人在线语音（推荐·手机兼容）</option>
+            <option value="local" ${getTtsEngine() === 'local' ? 'selected' : ''}>本机系统高清语音（离线可用）</option>
+          </select>
+          <button class="kbtn kbtn-blue kbtn-sm" id="btnTestVoice">🔊 试听「5 - 2 = ?」</button>
+        </div>
+      </div>
       <div style="font-size:12px;color:var(--ink-soft);line-height:1.6;">
         💡 全部学习进度安全保存在本设备浏览器中，无需注册账号。数据对齐教育部 2022/2025 修订版义务教育课标与人教/统编教材。
       </div>
@@ -1003,6 +1015,13 @@ function openParentModal() {
     state.autoSpeak = e.target.checked
     saveState()
     showToast(state.autoSpeak ? '已开启自动语音读题' : '已关闭自动读题，可随时点击喇叭手动听题')
+  })
+  parentCard.querySelector('#selTtsEngine').addEventListener('change', (e) => {
+    setTtsEngine(e.target.value)
+    showToast(e.target.value === 'online' ? '已切换为温柔真人在线语音' : '已切换为本机系统高清语音')
+  })
+  parentCard.querySelector('#btnTestVoice').addEventListener('click', () => {
+    speakText('小朋友你好！我们来算一算：5 - 2 = ?')
   })
   parentCard.querySelector('#btnResetProgress').addEventListener('click', () => {
     if (!confirm('确定要清空所有闯关进度、星星币和宠物等级吗？')) return
