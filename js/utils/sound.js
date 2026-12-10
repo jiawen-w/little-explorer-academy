@@ -201,8 +201,11 @@ function pickBestLocalVoice(isEnglish) {
   return scored[0]?.v || null
 }
 
-function speakWithLocalFallback(text, isEnglish, sessionId) {
-  if (muted || sessionId !== speakSessionId || !window.speechSynthesis) return
+function speakWithLocalFallback(text, isEnglish, sessionId, onDone) {
+  if (muted || sessionId !== speakSessionId || !window.speechSynthesis) {
+    onDone?.()
+    return
+  }
   try {
     window.speechSynthesis.cancel()
     const u = new SpeechSynthesisUtterance(text)
@@ -211,13 +214,17 @@ function speakWithLocalFallback(text, isEnglish, sessionId) {
     if (bestVoice) u.voice = bestVoice
     u.rate = 0.94
     u.pitch = 1.05
+    u.onend = () => { if (sessionId === speakSessionId) onDone?.() }
+    u.onerror = () => { if (sessionId === speakSessionId) onDone?.() }
     // Small delay prevents iOS Safari cancel()-immediately-before-speak() silent drop bug
     setTimeout(() => {
       if (sessionId === speakSessionId && !muted) {
         window.speechSynthesis.speak(u)
       }
     }, 60)
-  } catch {}
+  } catch {
+    onDone?.()
+  }
 }
 
 export function stopSpeaking() {
@@ -234,19 +241,25 @@ export function stopSpeaking() {
   }
 }
 
-export function speakText(rawText) {
-  if (muted || !rawText) return
+export function speakText(rawText, onDone) {
+  if (muted || !rawText) {
+    onDone?.()
+    return
+  }
   unlockMobileAudio()
 
   const normalized = normalizeTextForSpeech(rawText)
-  if (!normalized) return
+  if (!normalized) {
+    onDone?.()
+    return
+  }
 
   stopSpeaking()
   const mySession = speakSessionId
   const isEnglish = /[a-zA-Z]{5,}/.test(normalized) && !/[\u4e00-\u9fa5]/.test(normalized)
 
   if (ttsEngine === 'local') {
-    speakWithLocalFallback(normalized, isEnglish, mySession)
+    speakWithLocalFallback(normalized, isEnglish, mySession, onDone)
     return
   }
 
@@ -255,7 +268,11 @@ export function speakText(rawText) {
   speakQueue = [...chunks]
 
   const playNextChunk = () => {
-    if (muted || mySession !== speakSessionId || speakQueue.length === 0) return
+    if (muted || mySession !== speakSessionId) return
+    if (speakQueue.length === 0) {
+      onDone?.()
+      return
+    }
     const chunk = speakQueue.shift()
     const lan = isEnglish ? 'en' : 'zh'
     const spd = isEnglish ? 4 : 5
@@ -267,7 +284,7 @@ export function speakText(rawText) {
     ttsAudio.onerror = () => {
       // Seamless fallback to best local voice if offline or blocked
       if (mySession === speakSessionId) {
-        speakWithLocalFallback([chunk, ...speakQueue].join('，'), isEnglish, mySession)
+        speakWithLocalFallback([chunk, ...speakQueue].join('，'), isEnglish, mySession, onDone)
         speakQueue = []
       }
     }
@@ -276,7 +293,7 @@ export function speakText(rawText) {
     if (p && p.catch) {
       p.catch(() => {
         if (mySession === speakSessionId) {
-          speakWithLocalFallback([chunk, ...speakQueue].join('，'), isEnglish, mySession)
+          speakWithLocalFallback([chunk, ...speakQueue].join('，'), isEnglish, mySession, onDone)
           speakQueue = []
         }
       })

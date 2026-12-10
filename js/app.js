@@ -1,5 +1,10 @@
 import { PETS, getPetLevel, renderPetSvg } from './utils/pets.js'
 import {
+  parseSpokenAnswer,
+  isSpeechRecognitionSupported,
+  createVoiceListener,
+} from './utils/voiceAnswer.js'
+import {
   playCorrectSound,
   playWrongSound,
   playLevelUpSound,
@@ -63,6 +68,7 @@ function loadState() {
     bestStreak: 0,
     fixedWrongCount: 0,
     autoSpeak: true,
+    voiceChatMode: false,
     completedTopics: [],
     wrongQuestions: [], // { q, topicId, topicName, grade }
   }
@@ -87,6 +93,8 @@ const allTopicsIndex = new Map()
 let currentView = 'map'
 let searchKeyword = ''
 let activeQuiz = null
+let activeVoiceListener = null
+let autoNextTimer = null
 
 const stageEl = document.getElementById('appStage')
 const quizModal = document.getElementById('quizModal')
@@ -572,6 +580,27 @@ function renderQuizStage() {
     </div>
 
     ${
+      !activeQuiz.answered
+        ? `
+      <div class="voice-bar">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <button class="mic-btn ${activeQuiz.listening ? 'listening' : ''}" id="btnVoiceAnswer">
+            ${activeQuiz.listening ? '🔴 正在听你说...（点此停止）' : '🎙️ 直接张嘴说答案'}
+          </button>
+          <span class="voice-heard" id="voiceHeardText">
+            ${activeQuiz.listening ? '大声说出数字或答案就行哦～' : activeQuiz.lastHeard ? `刚刚听到：“${escapeHtml(activeQuiz.lastHeard)}”` : '不想点屏幕？直接开口告诉小伙伴！'}
+          </span>
+        </div>
+        <label style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:800;color:#9a3412;cursor:pointer;">
+          <input type="checkbox" id="chkVoiceChat" ${state.voiceChatMode ? 'checked' : ''} style="width:16px;height:16px;accent-color:var(--orange);" />
+          🗣️ 读完自动听我答
+        </label>
+      </div>
+    `
+        : ''
+    }
+
+    ${
       hasChoices
         ? `
       <div class="choices-grid">
@@ -649,14 +678,118 @@ function renderQuizStage() {
   `
 
   quizCard.querySelector('#btnQuizClose').addEventListener('click', closeQuiz)
-  quizCard.querySelector('#btnSpeakQ').addEventListener('click', () => speakText(speakPrompt))
+  quizCard.querySelector('#btnSpeakQ').addEventListener('click', () => {
+    stopVoiceListening()
+    speakText(speakPrompt, () => {
+      if (state.voiceChatMode && activeQuiz && !activeQuiz.answered) {
+        startVoiceListening()
+      }
+    })
+  })
 
-  if (!activeQuiz.answered && state.autoSpeak) {
-    speakText(speakPrompt)
+  const stopVoiceListening = () => {
+    if (activeVoiceListener) {
+      activeVoiceListener.stop()
+      activeVoiceListener = null
+    }
+    if (activeQuiz) activeQuiz.listening = false
+  }
+
+  const startVoiceListening = () => {
+    if (!activeQuiz || activeQuiz.answered) return
+    stopSpeaking()
+    stopVoiceListening()
+    if (!isSpeechRecognitionSupported()) {
+      showToast('当前浏览器不支持语音答题，建议用 Safari / Chrome / Edge，或直接点下方按钮哦～')
+      return
+    }
+    activeQuiz.listening = true
+    const micBtn = quizCard.querySelector('#btnVoiceAnswer')
+    const heardEl = quizCard.querySelector('#voiceHeardText')
+    if (micBtn) {
+      micBtn.classList.add('listening')
+      micBtn.textContent = '🔴 正在听你说...（点此停止）'
+    }
+    if (heardEl) heardEl.textContent = '小耳朵竖起来啦，请大声说出答案～'
+
+    activeVoiceListener = createVoiceListener({
+      lang: /[a-zA-Z]{5,}/.test(q.prompt) && !/[\u4e00-\u9fa5]/.test(q.prompt) ? 'en-US' : 'zh-CN',
+      onInterim: (txt) => {
+        if (heardEl) heardEl.textContent = `听到：“${txt}”...`
+      },
+      onFinal: (txt, alts) => {
+        activeVoiceListener = null
+        if (!activeQuiz || activeQuiz.answered) return
+        activeQuiz.listening = false
+        activeQuiz.lastHeard = txt
+        // Try primary transcript and alternatives for best child-speech tolerance
+        let matched = parseSpokenAnswer(txt, q)
+        if (!matched && Array.isArray(alts)) {
+          for (const alt of alts) {
+            matched = parseSpokenAnswer(alt, q)
+            if (matched) break
+          }
+        }
+        if (matched !== null && matched !== '') {
+          showToast(`🎙️ 听到“${txt}” → 识别为：${matched}`)
+          submitAnswer(matched)
+        } else {
+          if (micBtn) {
+            micBtn.classList.remove('listening')
+            micBtn.textContent = '🎙️ 再说一次答案'
+          }
+          if (heardEl) heardEl.textContent = `听到“${txt}”，没匹配上选项，再说一遍或点下方按钮吧～`
+        }
+      },
+      onError: (msg) => {
+        activeVoiceListener = null
+        if (activeQuiz) activeQuiz.listening = false
+        if (micBtn) {
+          micBtn.classList.remove('listening')
+          micBtn.textContent = '🎙️ 直接张嘴说答案'
+        }
+        if (heardEl) heardEl.textContent = msg
+      },
+      onEnd: () => {
+        activeVoiceListener = null
+        if (activeQuiz && activeQuiz.listening) {
+          activeQuiz.listening = false
+          if (micBtn) {
+            micBtn.classList.remove('listening')
+            micBtn.textContent = '🎙️ 直接张嘴说答案'
+          }
+        }
+      },
+    })
+  }
+
+  quizCard.querySelector('#btnVoiceAnswer')?.addEventListener('click', () => {
+    if (activeQuiz?.listening) {
+      stopVoiceListening()
+      renderQuizStage()
+    } else {
+      startVoiceListening()
+    }
+  })
+
+  quizCard.querySelector('#chkVoiceChat')?.addEventListener('change', (e) => {
+    state.voiceChatMode = e.target.checked
+    saveState()
+    showToast(state.voiceChatMode ? '🗣️ 已开启对话模式：老师读完题自动听你答！' : '已关闭自动开启麦克风')
+  })
+
+  if (!activeQuiz.answered && state.autoSpeak && !activeQuiz.spokeThisQuestion) {
+    activeQuiz.spokeThisQuestion = true
+    speakText(speakPrompt, () => {
+      if (state.voiceChatMode && activeQuiz && !activeQuiz.answered) {
+        startVoiceListening()
+      }
+    })
   }
 
   const submitAnswer = (val) => {
     if (activeQuiz.answered) return
+    stopVoiceListening()
     const ok = checkUserAnswer(q, val)
     activeQuiz.answered = true
     activeQuiz.lastCorrect = ok
@@ -686,6 +819,21 @@ function renderQuizStage() {
     saveState()
     updateHud()
     renderQuizStage()
+
+    // In hands-free voice chat mode, auto-praise & advance on correct answer!
+    if (state.voiceChatMode && ok && activeQuiz) {
+      clearTimeout(autoNextTimer)
+      autoNextTimer = setTimeout(() => {
+        if (activeQuiz && activeQuiz.answered && activeQuiz.lastCorrect) {
+          activeQuiz.index++
+          activeQuiz.answered = false
+          activeQuiz.spokeThisQuestion = false
+          activeQuiz.lastHeard = ''
+          activeQuiz.numericValue = ''
+          renderQuizStage()
+        }
+      }, 1800)
+    }
   }
 
   quizCard.querySelectorAll('[data-choice]').forEach((btn) => {
@@ -727,9 +875,13 @@ function renderQuizStage() {
   })
 
   quizCard.querySelector('#btnNextQ')?.addEventListener('click', () => {
+    clearTimeout(autoNextTimer)
     stopSpeaking()
+    stopVoiceListening()
     activeQuiz.index++
     activeQuiz.answered = false
+    activeQuiz.spokeThisQuestion = false
+    activeQuiz.lastHeard = ''
     activeQuiz.numericValue = ''
     renderQuizStage()
   })
@@ -743,7 +895,12 @@ function renderQuizStage() {
 }
 
 function closeQuiz() {
+  clearTimeout(autoNextTimer)
   stopSpeaking()
+  if (activeVoiceListener) {
+    activeVoiceListener.stop()
+    activeVoiceListener = null
+  }
   activeQuiz = null
   quizModal.classList.remove('open')
   quizModal.setAttribute('aria-hidden', 'true')

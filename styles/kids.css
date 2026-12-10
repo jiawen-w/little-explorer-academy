@@ -688,6 +688,56 @@ button {
   color: #9a3412;
 }
 
+/* Voice Answering Stage */
+.voice-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  background: linear-gradient(135deg, #fff7ed 0%, #fef9c3 100%);
+  border: 2.5px solid #fdba74;
+  border-radius: 18px;
+  padding: 12px 16px;
+  margin-bottom: 16px;
+}
+
+.mic-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 11px 20px;
+  border-radius: 99px;
+  background: linear-gradient(135deg, #ff7b29, #f97316);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 900;
+  box-shadow: 0 4px 0 #c2410c;
+  transition: all 0.15s ease;
+}
+
+.mic-btn:active {
+  transform: translateY(3px);
+  box-shadow: 0 1px 0 #c2410c;
+}
+
+@keyframes micPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.55), 0 4px 0 #b91c1c; }
+  50% { box-shadow: 0 0 0 12px rgba(239, 68, 68, 0), 0 4px 0 #b91c1c; }
+}
+
+.mic-btn.listening {
+  background: linear-gradient(135deg, #ef4444, #f43f5e);
+  animation: micPulse 1.2s ease-in-out infinite;
+}
+
+.voice-heard {
+  font-size: 13px;
+  font-weight: 800;
+  color: #9a3412;
+}
+
 /* Pet House & Review Cards */
 .panel-card {
   background: #fff;
