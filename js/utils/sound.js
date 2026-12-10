@@ -1,19 +1,29 @@
 /**
  * Kid-friendly audio engine for Little Explorer Academy:
- * 1. Natural online Chinese/English MP3 TTS (<audio> element — works reliably on iOS/Android/WeChat)
- *    with automatic fallback to best local neural SpeechSynthesis voice.
- * 2. Complete elementary math & symbol speech normalizer (fixes '-', '+', '×', '÷', '=', blanks, fractions, units).
- * 3. Mobile audio unlock on first user gesture (iOS Safari / WeChat / Android Chrome).
- * 4. Web Audio joyful SFX + Celebration Confetti.
+ * Priority chain for Microsoft Child Neural Voices (XiaoshuangNeural / YunxiaNeural):
+ * 1. Optional custom OpenAI-compatible Edge-TTS endpoint (e.g. openai-edge-tts / CF Worker) -> works on ALL phones & APK!
+ * 2. Native Microsoft Edge browser Neural Child Voices (Microsoft Xiaoshuang / Yunxia Online Natural) -> 100% free & zero config!
+ * 3. Built-in online MP3 child-pitched voice (reliable fallback on iOS/Android/WeChat).
+ * 4. Best local system neural voice fallback when offline.
  */
 
+const LS_ENGINE = 'little_explorer_tts_engine_v2'
+const LS_CUSTOM_URL = 'little_explorer_tts_custom_url'
+const LS_CUSTOM_KEY = 'little_explorer_tts_custom_key'
+const LS_LOCAL_VOICE = 'little_explorer_tts_local_voice'
+
+const lsGet = (k, def = '') => (typeof localStorage !== 'undefined' ? localStorage.getItem(k) || def : def)
+const lsSet = (k, v) => { if (typeof localStorage !== 'undefined') localStorage.setItem(k, v) }
+
 let muted = false
-const savedTts = typeof localStorage !== 'undefined' ? localStorage.getItem('little_explorer_tts_engine') : null
-let ttsEngine = ['kid', 'gentle', 'local'].includes(savedTts) ? savedTts : 'kid' // 'kid' | 'gentle' | 'local'
+let ttsEngine = lsGet(LS_ENGINE, 'ms-girl') // 'ms-girl' (Xiaoshuang) | 'ms-boy' (Yunxia) | 'gentle' | 'local'
+let customTtsUrl = lsGet(LS_CUSTOM_URL, '')
+let customTtsKey = lsGet(LS_CUSTOM_KEY, '')
+let preferredLocalVoice = lsGet(LS_LOCAL_VOICE, '')
+
 let audioCtx = null
 let audioUnlocked = false
 
-// Global reusable <audio> element (critical for iOS Safari & WeChat audio playback)
 const ttsAudio = typeof Audio !== 'undefined' ? new Audio() : { play() {}, pause() {}, setAttribute() {} }
 ttsAudio.setAttribute('playsinline', '')
 ttsAudio.setAttribute('webkit-playsinline', '')
@@ -21,6 +31,17 @@ ttsAudio.preload = 'auto'
 
 let speakQueue = []
 let speakSessionId = 0
+let cachedVoices = []
+
+function refreshVoices() {
+  if (typeof window !== 'undefined' && window.speechSynthesis) {
+    cachedVoices = window.speechSynthesis.getVoices() || []
+  }
+}
+refreshVoices()
+if (typeof window !== 'undefined' && window.speechSynthesis) {
+  window.speechSynthesis.onvoiceschanged = refreshVoices
+}
 
 function getCtx() {
   if (!audioCtx) {
@@ -33,9 +54,6 @@ function getCtx() {
   return audioCtx
 }
 
-/**
- * Unlock Web Audio & HTML5 <audio> on the very first user tap (essential for iOS/Android/WeChat).
- */
 export function unlockMobileAudio() {
   if (audioUnlocked) return
   audioUnlocked = true
@@ -50,18 +68,11 @@ export function unlockMobileAudio() {
     }
   } catch {}
   try {
-    // Prime <audio> inside user gesture without audible noise
     ttsAudio.muted = true
-    ttsAudio.src =
-      'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA'
+    ttsAudio.src = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA'
     const p = ttsAudio.play()
     if (p && p.then) {
-      p.then(() => {
-        ttsAudio.pause()
-        ttsAudio.muted = false
-      }).catch(() => {
-        ttsAudio.muted = false
-      })
+      p.then(() => { ttsAudio.pause(); ttsAudio.muted = false }).catch(() => { ttsAudio.muted = false })
     } else {
       ttsAudio.muted = false
     }
@@ -70,7 +81,6 @@ export function unlockMobileAudio() {
   }
 }
 
-// Auto-bind global first-gesture unlock
 if (typeof window !== 'undefined') {
   const onFirstGesture = () => {
     unlockMobileAudio()
@@ -87,56 +97,71 @@ export function setMuted(val) {
   muted = Boolean(val)
   if (muted) stopSpeaking()
 }
-
-export function isMuted() {
-  return muted
-}
+export function isMuted() { return muted }
 
 export function setTtsEngine(engine) {
-  ttsEngine = ['kid', 'gentle', 'local'].includes(engine) ? engine : 'kid'
-  if (typeof localStorage !== 'undefined') {
-    localStorage.setItem('little_explorer_tts_engine', ttsEngine)
-  }
+  ttsEngine = ['ms-girl', 'ms-boy', 'gentle', 'local'].includes(engine) ? engine : 'ms-girl'
+  lsSet(LS_ENGINE, ttsEngine)
+}
+export function getTtsEngine() { return ttsEngine }
+
+export function setCustomTtsConfig(url, key = '') {
+  customTtsUrl = String(url || '').trim()
+  customTtsKey = String(key || '').trim()
+  lsSet(LS_CUSTOM_URL, customTtsUrl)
+  lsSet(LS_CUSTOM_KEY, customTtsKey)
+}
+export function getCustomTtsConfig() {
+  return { url: customTtsUrl, key: customTtsKey }
 }
 
-export function getTtsEngine() {
-  return ttsEngine
+export function setPreferredLocalVoice(name) {
+  preferredLocalVoice = String(name || '')
+  lsSet(LS_LOCAL_VOICE, preferredLocalVoice)
+}
+export function getPreferredLocalVoice() { return preferredLocalVoice }
+
+export function getChineseLocalVoices() {
+  refreshVoices()
+  return cachedVoices.filter((v) => v.lang.toLowerCase().startsWith('zh'))
+}
+
+/**
+ * Detect whether the current browser natively exposes Microsoft Neural Child Voices (Edge browser).
+ */
+export function detectMicrosoftChildVoice(preferBoy = false) {
+  refreshVoices()
+  if (!cachedVoices.length) return null
+  const primary = preferBoy ? /yunxia/i : /xiaoshuang/i
+  const secondary = preferBoy ? /xiaoshuang/i : /yunxia/i
+  return (
+    cachedVoices.find((v) => primary.test(v.name)) ||
+    cachedVoices.find((v) => secondary.test(v.name)) ||
+    null
+  )
 }
 
 /**
  * Convert math expressions, minus signs, blanks, fractions, and units into natural spoken Chinese.
- * e.g. "5 - 2 = ?" -> "5 减 2 等于 多少"
  */
 export function normalizeTextForSpeech(raw) {
   let s = String(raw || '').trim()
   if (!s) return ''
 
-  // Remove markdown formatting
   s = s.replace(/[*#`]/g, '')
-
-  // Fractions like 1/2, 3/4 -> 二分之一, 四分之三
   s = s.replace(/(\d+)\s*\/\s*(\d+)/g, (_, num, den) => `${den}分之${num}`)
-
-  // Blanks after '=' -> 等于多少
   s = s.replace(/[=＝]\s*([？?□_]+|\(\s*\)|（\s*）)/g, ' 等于 多少 ')
   s = s.replace(/[=＝]\s*$/g, ' 等于 多少')
-
-  // Remaining blanks / boxes / empty parentheses
   s = s.replace(/_{2,}|□|\(\s*\)|（\s*）/g, ' 括号 ')
 
-  // Comparisons
   s = s.replace(/≥|>=/g, ' 大于等于 ')
   s = s.replace(/≤|<=/g, ' 小于等于 ')
   s = s.replace(/≠|!=/g, ' 不等于 ')
   s = s.replace(/>/g, ' 大于 ')
   s = s.replace(/</g, ' 小于 ')
 
-  // Arithmetic operators (handle ALL Unicode minus variants: -, −, －, –, —)
-  // Between numbers, parentheses, Chinese chars, or spaces -> 减
   s = s.replace(/([0-9)）\]\u4e00-\u9fa5])\s*[-−－–—]\s*([0-9(（\[\u4e00-\u9fa5])/g, '$1 减 $2')
-  // Standalone minus with spaces around it
   s = s.replace(/\s[-−－–—]\s/g, ' 减 ')
-  // Leading negative number like "-5" -> "负5"
   s = s.replace(/(^|[（(，,：:\s])[-−－](\d)/g, '$1负$2')
 
   s = s.replace(/[+＋]/g, ' 加 ')
@@ -144,21 +169,15 @@ export function normalizeTextForSpeech(raw) {
   s = s.replace(/[÷]/g, ' 除以 ')
   s = s.replace(/[=＝]/g, ' 等于 ')
 
-  // Common elementary math/science units
   s = s.replace(/([\d\u4e00-\u9fa5])\s*cm\b/gi, '$1厘米')
   s = s.replace(/([\d\u4e00-\u9fa5])\s*mm\b/gi, '$1毫米')
   s = s.replace(/([\d\u4e00-\u9fa5])\s*km\b/gi, '$1千米')
   s = s.replace(/([\d\u4e00-\u9fa5])\s*kg\b/gi, '$1千克')
   s = s.replace(/([\d\u4e00-\u9fa5])\s*㎡/g, '$1平方米')
 
-  // Clean up extra spaces
-  s = s.replace(/\s+/g, ' ').trim()
-  return s
+  return s.replace(/\s+/g, ' ').trim()
 }
 
-/**
- * Split long sentences into natural chunks (<= 75 chars) so online TTS plays smoothly without truncation.
- */
 function splitSpeechChunks(text) {
   const maxLen = 72
   if (text.length <= maxLen) return [text]
@@ -177,20 +196,22 @@ function splitSpeechChunks(text) {
   return chunks.length ? chunks : [text]
 }
 
-/**
- * Pick the highest-quality local Chinese/English neural voice as fallback.
- */
 function pickBestLocalVoice(isEnglish) {
-  if (!window.speechSynthesis) return null
-  const voices = window.speechSynthesis.getVoices() || []
-  if (!voices.length) return null
+  refreshVoices()
+  if (!cachedVoices.length) return null
 
-  const scored = voices
+  if (!isEnglish && ttsEngine === 'local' && preferredLocalVoice) {
+    const exact = cachedVoices.find((v) => v.name === preferredLocalVoice)
+    if (exact) return exact
+  }
+
+  const scored = cachedVoices
     .filter((v) => (isEnglish ? v.lang.toLowerCase().startsWith('en') : v.lang.toLowerCase().startsWith('zh')))
     .map((v) => {
       const name = v.name.toLowerCase()
       let score = 0
-      // Prioritize Microsoft Neural Child Voices (Xiaoshuang / Yunxia) when available
+      if (ttsEngine === 'ms-boy' && name.includes('yunxia')) score += 260
+      if (ttsEngine === 'ms-girl' && name.includes('xiaoshuang')) score += 260
       if (name.includes('xiaoshuang') || name.includes('yunxia')) score += 200
       if (name.includes('xiaoxiao') || name.includes('xiaoyi') || name.includes('yunxi')) score += 100
       if (name.includes('natural') || name.includes('neural') || name.includes('premium') || name.includes('enhanced')) score += 80
@@ -204,7 +225,7 @@ function pickBestLocalVoice(isEnglish) {
   return scored[0]?.v || null
 }
 
-function speakWithLocalFallback(text, isEnglish, sessionId, onDone) {
+function speakWithLocalVoice(text, isEnglish, sessionId, forcedVoice, onDone) {
   if (muted || sessionId !== speakSessionId || !window.speechSynthesis) {
     onDone?.()
     return
@@ -213,14 +234,13 @@ function speakWithLocalFallback(text, isEnglish, sessionId, onDone) {
     window.speechSynthesis.cancel()
     const u = new SpeechSynthesisUtterance(text)
     u.lang = isEnglish ? 'en-US' : 'zh-CN'
-    const bestVoice = pickBestLocalVoice(isEnglish)
-    if (bestVoice) u.voice = bestVoice
-    const isNativeChild = bestVoice && /xiaoshuang|yunxia/i.test(bestVoice.name)
+    const voice = forcedVoice || pickBestLocalVoice(isEnglish)
+    if (voice) u.voice = voice
+    const isNativeChild = voice && /xiaoshuang|yunxia/i.test(voice.name)
     u.rate = isNativeChild ? 0.96 : 0.95
-    u.pitch = isNativeChild ? 1.05 : (ttsEngine === 'kid' ? 1.28 : 1.08)
+    u.pitch = isNativeChild ? 1.0 : (ttsEngine === 'ms-girl' || ttsEngine === 'ms-boy' ? 1.24 : 1.04)
     u.onend = () => { if (sessionId === speakSessionId) onDone?.() }
     u.onerror = () => { if (sessionId === speakSessionId) onDone?.() }
-    // Small delay prevents iOS Safari cancel()-immediately-before-speak() silent drop bug
     setTimeout(() => {
       if (sessionId === speakSessionId && !muted) {
         window.speechSynthesis.speak(u)
@@ -228,6 +248,43 @@ function speakWithLocalFallback(text, isEnglish, sessionId, onDone) {
     }, 60)
   } catch {
     onDone?.()
+  }
+}
+
+async function speakWithCustomEdgeTts(text, isEnglish, sessionId, onDone, onFail) {
+  try {
+    const voice = isEnglish
+      ? 'en-US-AnaNeural' // Microsoft English child voice!
+      : ttsEngine === 'ms-boy'
+        ? 'zh-CN-YunxiaNeural'
+        : ttsEngine === 'gentle'
+          ? 'zh-CN-XiaoxiaoNeural'
+          : 'zh-CN-XiaoshuangNeural'
+
+    const endpoint = customTtsUrl.replace(/\/+$/, '')
+    const url = endpoint.endsWith('/audio/speech') ? endpoint : `${endpoint}/v1/audio/speech`
+    const headers = { 'Content-Type': 'application/json' }
+    if (customTtsKey) headers.Authorization = `Bearer ${customTtsKey}`
+
+    const res = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ model: 'tts-1', input: text, voice, response_format: 'mp3' }),
+    })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    const blob = await res.blob()
+    if (muted || sessionId !== speakSessionId) return
+
+    const objUrl = URL.createObjectURL(blob)
+    ttsAudio.muted = false
+    ttsAudio.playbackRate = 1.0
+    if ('preservesPitch' in ttsAudio) ttsAudio.preservesPitch = true
+    ttsAudio.src = objUrl
+    ttsAudio.onended = () => { URL.revokeObjectURL(objUrl); if (sessionId === speakSessionId) onDone?.() }
+    ttsAudio.onerror = () => { URL.revokeObjectURL(objUrl); onFail() }
+    await ttsAudio.play()
+  } catch {
+    onFail()
   }
 }
 
@@ -240,7 +297,7 @@ export function stopSpeaking() {
     ttsAudio.pause()
     ttsAudio.currentTime = 0
   } catch {}
-  if (window.speechSynthesis) {
+  if (typeof window !== 'undefined' && window.speechSynthesis) {
     try { window.speechSynthesis.cancel() } catch {}
   }
 }
@@ -262,57 +319,73 @@ export function speakText(rawText, onDone) {
   const mySession = speakSessionId
   const isEnglish = /[a-zA-Z]{5,}/.test(normalized) && !/[\u4e00-\u9fa5]/.test(normalized)
 
+  // 1. User explicitly chose local system voice
   if (ttsEngine === 'local') {
-    speakWithLocalFallback(normalized, isEnglish, mySession, onDone)
+    speakWithLocalVoice(normalized, isEnglish, mySession, null, onDone)
     return
   }
 
-  // Natural online MP3 TTS (works smoothly on iOS Safari, Android Chrome, WeChat, and Desktop)
-  const chunks = splitSpeechChunks(normalized)
-  speakQueue = [...chunks]
-
-  const playNextChunk = () => {
-    if (muted || mySession !== speakSessionId) return
-    if (speakQueue.length === 0) {
-      onDone?.()
-      return
-    }
-    const chunk = speakQueue.shift()
-    const lan = isEnglish ? 'en' : 'zh'
-    const isKid = ttsEngine === 'kid'
-    // In kid voice mode: request slightly slower clear speech (spd=4) and shift pitch upward naturally
-    // via preservesPitch=false + playbackRate=1.15 -> bright, crisp child voice at comfortable speed!
-    const spd = isEnglish ? 4 : (isKid ? 4 : 5)
-    const url = `https://fanyi.baidu.com/gettts?lan=${lan}&text=${encodeURIComponent(chunk)}&spd=${spd}&source=web`
-
-    ttsAudio.muted = false
-    ttsAudio.src = url
-    const preserve = !isKid
-    if ('preservesPitch' in ttsAudio) ttsAudio.preservesPitch = preserve
-    if ('mozPreservesPitch' in ttsAudio) ttsAudio.mozPreservesPitch = preserve
-    if ('webkitPreservesPitch' in ttsAudio) ttsAudio.webkitPreservesPitch = preserve
-    ttsAudio.playbackRate = isKid ? (isEnglish ? 1.12 : 1.15) : 1.0
-    ttsAudio.onended = () => playNextChunk()
-    ttsAudio.onerror = () => {
-      // Seamless fallback to best local voice if offline or blocked
-      if (mySession === speakSessionId) {
-        speakWithLocalFallback([chunk, ...speakQueue].join('，'), isEnglish, mySession, onDone)
-        speakQueue = []
+  // 2. If custom Microsoft Edge-TTS endpoint is configured (works on all phones/APK with real XiaoshuangNeural!)
+  const playBuiltInOnline = () => {
+    // 3. In Edge browser (or any OS exposing Microsoft Xiaoshuang / Yunxia), use native Microsoft Neural Child Voice!
+    if (!isEnglish && (ttsEngine === 'ms-girl' || ttsEngine === 'ms-boy')) {
+      const msChild = detectMicrosoftChildVoice(ttsEngine === 'ms-boy')
+      if (msChild) {
+        speakWithLocalVoice(normalized, false, mySession, msChild, onDone)
+        return
       }
     }
 
-    const p = ttsAudio.play()
-    if (p && p.catch) {
-      p.catch(() => {
+    // 4. Built-in online MP3 voice fallback (works reliably on iOS/Android/WeChat without config)
+    const chunks = splitSpeechChunks(normalized)
+    speakQueue = [...chunks]
+
+    const playNextChunk = () => {
+      if (muted || mySession !== speakSessionId) return
+      if (speakQueue.length === 0) {
+        onDone?.()
+        return
+      }
+      const chunk = speakQueue.shift()
+      const lan = isEnglish ? 'en' : 'zh'
+      const isKid = ttsEngine === 'ms-girl' || ttsEngine === 'ms-boy'
+      const spd = isEnglish ? 4 : (isKid ? 4 : 5)
+      const url = `https://fanyi.baidu.com/gettts?lan=${lan}&text=${encodeURIComponent(chunk)}&spd=${spd}&source=web`
+
+      ttsAudio.muted = false
+      ttsAudio.src = url
+      const preserve = !isKid
+      if ('preservesPitch' in ttsAudio) ttsAudio.preservesPitch = preserve
+      if ('mozPreservesPitch' in ttsAudio) ttsAudio.mozPreservesPitch = preserve
+      if ('webkitPreservesPitch' in ttsAudio) ttsAudio.webkitPreservesPitch = preserve
+      ttsAudio.playbackRate = isKid ? (ttsEngine === 'ms-boy' ? 1.11 : 1.15) : 1.0
+      ttsAudio.onended = () => playNextChunk()
+      ttsAudio.onerror = () => {
         if (mySession === speakSessionId) {
-          speakWithLocalFallback([chunk, ...speakQueue].join('，'), isEnglish, mySession, onDone)
+          speakWithLocalVoice([chunk, ...speakQueue].join('，'), isEnglish, mySession, null, onDone)
           speakQueue = []
         }
-      })
+      }
+
+      const p = ttsAudio.play()
+      if (p && p.catch) {
+        p.catch(() => {
+          if (mySession === speakSessionId) {
+            speakWithLocalVoice([chunk, ...speakQueue].join('，'), isEnglish, mySession, null, onDone)
+            speakQueue = []
+          }
+        })
+      }
     }
+
+    playNextChunk()
   }
 
-  playNextChunk()
+  if (customTtsUrl) {
+    speakWithCustomEdgeTts(normalized, isEnglish, mySession, onDone, playBuiltInOnline)
+  } else {
+    playBuiltInOnline()
+  }
 }
 
 /* ==========================================================================

@@ -16,6 +16,12 @@ import {
   isMuted,
   setTtsEngine,
   getTtsEngine,
+  detectMicrosoftChildVoice,
+  getChineseLocalVoices,
+  setPreferredLocalVoice,
+  getPreferredLocalVoice,
+  setCustomTtsConfig,
+  getCustomTtsConfig,
 } from './utils/sound.js'
 
 const STORAGE_KEY = 'little_explorer_state_v1'
@@ -1107,6 +1113,10 @@ function openParentModal() {
     if (state.completedTopics.includes(t.id)) bySubj[t.subject].done++
   }
 
+  const msChildVoice = detectMicrosoftChildVoice(getTtsEngine() === 'ms-boy')
+  const localZhVoices = getChineseLocalVoices()
+  const customTts = getCustomTtsConfig()
+
   parentCard.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
       <h2 style="font-size:20px;font-weight:900;">👨‍👩‍👧 家长伴学面板</h2>
@@ -1139,20 +1149,51 @@ function openParentModal() {
         <input type="checkbox" id="chkAutoSpeak" ${state.autoSpeak ? 'checked' : ''} style="width:18px;height:18px;accent-color:var(--orange);" />
         新题目自动语音读题（推荐一年级孩子开启）
       </label>
+
+      <div style="padding:10px 12px;border-radius:12px;font-size:12px;font-weight:700;background:${msChildVoice ? '#dcfce7' : '#fff7ed'};color:${msChildVoice ? '#166534' : '#9a3412'};">
+        ${
+          msChildVoice
+            ? `✓ 已检测到微软原生神经童声：${escapeHtml(msChildVoice.name)}（将自动优先使用！）`
+            : '💡 提示：用 Microsoft Edge 浏览器打开会自动启用微软「晓双/云夏」原生神经童声；其他浏览器/手机默认使用内置童声，也可在下方接入 Edge-TTS 接口。'
+        }
+      </div>
+
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-        <span style="font-size:13px;font-weight:700;color:var(--ink);">🎙️ 读题语音引擎：</span>
-        <div style="display:flex;gap:8px;align-items:center;">
+        <span style="font-size:13px;font-weight:700;color:var(--ink);">🎙️ 读题音色：</span>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
           <select id="selTtsEngine" class="subj-pill" style="cursor:pointer;padding:6px 12px;">
-            <option value="kid" ${getTtsEngine() === 'kid' ? 'selected' : ''}>🐥 可爱童声（默认·手机兼容）</option>
-            <option value="gentle" ${getTtsEngine() === 'gentle' ? 'selected' : ''}>👩 温柔姐姐音（自然标准）</option>
-            <option value="local" ${getTtsEngine() === 'local' ? 'selected' : ''}>💻 本机语音（优先微软晓双童声）</option>
+            <option value="ms-girl" ${getTtsEngine() === 'ms-girl' ? 'selected' : ''}>🐥 微软晓双 / 可爱女童声（默认）</option>
+            <option value="ms-boy" ${getTtsEngine() === 'ms-boy' ? 'selected' : ''}>👦 微软云夏 / 阳光男童声</option>
+            <option value="gentle" ${getTtsEngine() === 'gentle' ? 'selected' : ''}>👩 温柔姐姐音</option>
+            <option value="local" ${getTtsEngine() === 'local' ? 'selected' : ''}>💻 自选本机音色</option>
           </select>
           <button class="kbtn kbtn-blue kbtn-sm" id="btnTestVoice">🔊 试听「5 - 2 = ?」</button>
         </div>
       </div>
-      <div style="font-size:12px;color:var(--ink-soft);line-height:1.6;">
-        💡 全部学习进度安全保存在本设备浏览器中，无需注册账号。数据对齐教育部 2022/2025 修订版义务教育课标与人教/统编教材。
-      </div>
+
+      ${
+        localZhVoices.length
+          ? `
+        <div id="localVoiceRow" class="${getTtsEngine() === 'local' ? '' : 'hidden'}" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+          <span style="font-size:12px;font-weight:700;color:var(--ink-soft);">本机中文音色：</span>
+          <select id="selLocalVoice" class="subj-pill" style="cursor:pointer;max-width:300px;padding:6px 10px;">
+            ${localZhVoices.map((v) => `<option value="${escapeHtml(v.name)}" ${getPreferredLocalVoice() === v.name ? 'selected' : ''}>${escapeHtml(v.name)}</option>`).join('')}
+          </select>
+        </div>
+      `
+          : ''
+      }
+
+      <details style="font-size:12px;color:var(--ink-soft);">
+        <summary style="cursor:pointer;font-weight:800;color:var(--orange-dark);">⚡ 高级：接入自建微软 Edge-TTS 接口（手机/APK 全平台晓双真童声）</summary>
+        <div style="margin-top:10px;display:flex;flex-direction:column;gap:8px;">
+          <input id="inpCustomTtsUrl" class="search-box" style="width:100%;border-radius:10px;" placeholder="如 https://你的域名 或 http://192.168.1.x:5050（OpenAI 兼容 /v1/audio/speech）" value="${escapeHtml(customTts.url)}" />
+          <div style="display:flex;gap:8px;">
+            <input id="inpCustomTtsKey" type="password" class="search-box" style="flex:1;border-radius:10px;" placeholder="可选 API Key（无则留空）" value="${escapeHtml(customTts.key)}" />
+            <button class="kbtn kbtn-green kbtn-sm" id="btnSaveCustomTts">保存接口</button>
+          </div>
+        </div>
+      </details>
     </div>
 
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
@@ -1176,8 +1217,25 @@ function openParentModal() {
   })
   parentCard.querySelector('#selTtsEngine').addEventListener('change', (e) => {
     setTtsEngine(e.target.value)
-    const names = { kid: '🐥 可爱童声', gentle: '👩 温柔姐姐音', local: '💻 本机高清语音' }
-    showToast(`已切换为 ${names[e.target.value] || '可爱童声'}`)
+    const localRow = parentCard.querySelector('#localVoiceRow')
+    if (localRow) localRow.classList.toggle('hidden', e.target.value !== 'local')
+    const names = {
+      'ms-girl': '🐥 微软晓双 / 可爱女童声',
+      'ms-boy': '👦 微软云夏 / 阳光男童声',
+      gentle: '👩 温柔姐姐音',
+      local: '💻 自选本机音色',
+    }
+    showToast(`已切换为 ${names[e.target.value] || '微软晓双童声'}`)
+  })
+  parentCard.querySelector('#selLocalVoice')?.addEventListener('change', (e) => {
+    setPreferredLocalVoice(e.target.value)
+    showToast(`已选用音色：${e.target.value}`)
+  })
+  parentCard.querySelector('#btnSaveCustomTts')?.addEventListener('click', () => {
+    const u = parentCard.querySelector('#inpCustomTtsUrl')?.value || ''
+    const k = parentCard.querySelector('#inpCustomTtsKey')?.value || ''
+    setCustomTtsConfig(u, k)
+    showToast(u.trim() ? '已保存 Edge-TTS 接口，点击试听即可体验微软晓双真童声！' : '已清空自定义接口，切回默认模式')
   })
   parentCard.querySelector('#btnTestVoice').addEventListener('click', () => {
     speakText('小朋友你好！我们来算一算：5 - 2 = ?')
