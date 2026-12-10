@@ -1143,8 +1143,9 @@ function openParentModal() {
         <span style="font-size:13px;font-weight:700;color:var(--ink);">🎙️ 读题语音引擎：</span>
         <div style="display:flex;gap:8px;align-items:center;">
           <select id="selTtsEngine" class="subj-pill" style="cursor:pointer;padding:6px 12px;">
-            <option value="online" ${getTtsEngine() === 'online' ? 'selected' : ''}>温柔真人在线语音（推荐·手机兼容）</option>
-            <option value="local" ${getTtsEngine() === 'local' ? 'selected' : ''}>本机系统高清语音（离线可用）</option>
+            <option value="kid" ${getTtsEngine() === 'kid' ? 'selected' : ''}>🐥 可爱童声（默认·手机兼容）</option>
+            <option value="gentle" ${getTtsEngine() === 'gentle' ? 'selected' : ''}>👩 温柔姐姐音（自然标准）</option>
+            <option value="local" ${getTtsEngine() === 'local' ? 'selected' : ''}>💻 本机语音（优先微软晓双童声）</option>
           </select>
           <button class="kbtn kbtn-blue kbtn-sm" id="btnTestVoice">🔊 试听「5 - 2 = ?」</button>
         </div>
@@ -1175,7 +1176,8 @@ function openParentModal() {
   })
   parentCard.querySelector('#selTtsEngine').addEventListener('change', (e) => {
     setTtsEngine(e.target.value)
-    showToast(e.target.value === 'online' ? '已切换为温柔真人在线语音' : '已切换为本机系统高清语音')
+    const names = { kid: '🐥 可爱童声', gentle: '👩 温柔姐姐音', local: '💻 本机高清语音' }
+    showToast(`已切换为 ${names[e.target.value] || '可爱童声'}`)
   })
   parentCard.querySelector('#btnTestVoice').addEventListener('click', () => {
     speakText('小朋友你好！我们来算一算：5 - 2 = ?')

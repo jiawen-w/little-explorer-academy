@@ -8,9 +8,8 @@
  */
 
 let muted = false
-let ttsEngine =
-  (typeof localStorage !== 'undefined' && localStorage.getItem('little_explorer_tts_engine')) ||
-  'online' // 'online' | 'local'
+const savedTts = typeof localStorage !== 'undefined' ? localStorage.getItem('little_explorer_tts_engine') : null
+let ttsEngine = ['kid', 'gentle', 'local'].includes(savedTts) ? savedTts : 'kid' // 'kid' | 'gentle' | 'local'
 let audioCtx = null
 let audioUnlocked = false
 
@@ -94,8 +93,10 @@ export function isMuted() {
 }
 
 export function setTtsEngine(engine) {
-  ttsEngine = engine === 'local' ? 'local' : 'online'
-  localStorage.setItem('little_explorer_tts_engine', ttsEngine)
+  ttsEngine = ['kid', 'gentle', 'local'].includes(engine) ? engine : 'kid'
+  if (typeof localStorage !== 'undefined') {
+    localStorage.setItem('little_explorer_tts_engine', ttsEngine)
+  }
 }
 
 export function getTtsEngine() {
@@ -189,6 +190,8 @@ function pickBestLocalVoice(isEnglish) {
     .map((v) => {
       const name = v.name.toLowerCase()
       let score = 0
+      // Prioritize Microsoft Neural Child Voices (Xiaoshuang / Yunxia) when available
+      if (name.includes('xiaoshuang') || name.includes('yunxia')) score += 200
       if (name.includes('xiaoxiao') || name.includes('xiaoyi') || name.includes('yunxi')) score += 100
       if (name.includes('natural') || name.includes('neural') || name.includes('premium') || name.includes('enhanced')) score += 80
       if (name.includes('siri') || name.includes('tingting') || name.includes('ting-ting') || name.includes('meijia')) score += 60
@@ -212,8 +215,9 @@ function speakWithLocalFallback(text, isEnglish, sessionId, onDone) {
     u.lang = isEnglish ? 'en-US' : 'zh-CN'
     const bestVoice = pickBestLocalVoice(isEnglish)
     if (bestVoice) u.voice = bestVoice
-    u.rate = 0.94
-    u.pitch = 1.05
+    const isNativeChild = bestVoice && /xiaoshuang|yunxia/i.test(bestVoice.name)
+    u.rate = isNativeChild ? 0.96 : 0.95
+    u.pitch = isNativeChild ? 1.05 : (ttsEngine === 'kid' ? 1.28 : 1.08)
     u.onend = () => { if (sessionId === speakSessionId) onDone?.() }
     u.onerror = () => { if (sessionId === speakSessionId) onDone?.() }
     // Small delay prevents iOS Safari cancel()-immediately-before-speak() silent drop bug
@@ -275,11 +279,19 @@ export function speakText(rawText, onDone) {
     }
     const chunk = speakQueue.shift()
     const lan = isEnglish ? 'en' : 'zh'
-    const spd = isEnglish ? 4 : 5
+    const isKid = ttsEngine === 'kid'
+    // In kid voice mode: request slightly slower clear speech (spd=4) and shift pitch upward naturally
+    // via preservesPitch=false + playbackRate=1.15 -> bright, crisp child voice at comfortable speed!
+    const spd = isEnglish ? 4 : (isKid ? 4 : 5)
     const url = `https://fanyi.baidu.com/gettts?lan=${lan}&text=${encodeURIComponent(chunk)}&spd=${spd}&source=web`
 
     ttsAudio.muted = false
     ttsAudio.src = url
+    const preserve = !isKid
+    if ('preservesPitch' in ttsAudio) ttsAudio.preservesPitch = preserve
+    if ('mozPreservesPitch' in ttsAudio) ttsAudio.mozPreservesPitch = preserve
+    if ('webkitPreservesPitch' in ttsAudio) ttsAudio.webkitPreservesPitch = preserve
+    ttsAudio.playbackRate = isKid ? (isEnglish ? 1.12 : 1.15) : 1.0
     ttsAudio.onended = () => playNextChunk()
     ttsAudio.onerror = () => {
       // Seamless fallback to best local voice if offline or blocked
