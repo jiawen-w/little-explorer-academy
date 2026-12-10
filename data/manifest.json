@@ -1,0 +1,72 @@
+{
+  "source": "https://github.com/xiaoyang111222/cn-math-taxonomy",
+  "license": "CC BY-NC 4.0",
+  "totalTopics": 1487,
+  "totalQuestions": 5948,
+  "grades": {
+    "1": {
+      "topics": 194,
+      "questions": 776,
+      "subjects": {
+        "math": 56,
+        "chinese": 79,
+        "morality": 32,
+        "science": 27
+      }
+    },
+    "2": {
+      "topics": 185,
+      "questions": 740,
+      "subjects": {
+        "math": 47,
+        "chinese": 79,
+        "morality": 32,
+        "science": 27
+      }
+    },
+    "3": {
+      "topics": 277,
+      "questions": 1108,
+      "subjects": {
+        "math": 51,
+        "english": 71,
+        "chinese": 82,
+        "morality": 25,
+        "science": 48
+      }
+    },
+    "4": {
+      "topics": 271,
+      "questions": 1084,
+      "subjects": {
+        "math": 42,
+        "english": 74,
+        "chinese": 83,
+        "morality": 24,
+        "science": 48
+      }
+    },
+    "5": {
+      "topics": 290,
+      "questions": 1160,
+      "subjects": {
+        "math": 53,
+        "english": 72,
+        "chinese": 84,
+        "morality": 25,
+        "science": 56
+      }
+    },
+    "6": {
+      "topics": 270,
+      "questions": 1080,
+      "subjects": {
+        "math": 48,
+        "english": 58,
+        "chinese": 87,
+        "morality": 21,
+        "science": 56
+      }
+    }
+  }
+}

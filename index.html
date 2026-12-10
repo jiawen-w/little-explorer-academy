@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>小小探险岛 · 小学 1～6 年级趣味学习乐园</title>
+  <meta name="description" content="专为一年级及小学 1-6 年级孩子打造的趣味闯关学习乐园：涵盖语文、数学、英语、科学、道德与法治 1,487 个知识点与 5,948 道真题，支持语音读题、宠物养成与智能错题寻根。" />
+  <link rel="stylesheet" href="./styles/kids.css" />
+</head>
+<body>
+  <canvas id="confettiCanvas"></canvas>
+
+  <!-- Top Navigation & Kid HUD -->
+  <header class="top-nav">
+    <div class="container nav-inner">
+      <div class="brand-wrap" id="brandHome">
+        <div class="brand-icon">🏝️</div>
+        <div>
+          <div class="brand-title">小小探险岛</div>
+          <div class="brand-sub">小学 1～6 年级全学科趣味乐园</div>
+        </div>
+      </div>
+
+      <div class="hud-pills">
+        <div class="hud-pill stars" title="闯关赚星星币，去宠物屋喂养小伙伴！">
+          ⭐ <span id="hudStars">0</span> 星星币
+        </div>
+        <div class="hud-pill" title="已点亮的知识点数量">
+          🏆 <span id="hudDone">0</span> 关
+        </div>
+        <button class="kbtn kbtn-white kbtn-sm" id="btnSoundToggle" title="切换声音与语音读题">
+          🔊 声音开
+        </button>
+        <button class="kbtn kbtn-white kbtn-sm" id="btnParentOpen" title="家长查看课标进度与管理">
+          👨‍👩‍👧 家长伴学
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container" style="padding-bottom: 40px;">
+    <!-- 4 Main Fun Tabs -->
+    <nav class="mode-tabs" aria-label="主功能切换">
+      <button class="mode-tab active" data-view="map">🗺️ 探险岛闯关</button>
+      <button class="mode-tab" data-view="pet">🦖 我的宠物屋</button>
+      <button class="mode-tab" data-view="review">🎒 错题加油站 <span id="wrongBadge" style="background:#ffe4e6;color:#e11d48;padding:1px 7px;border-radius:99px;font-size:12px;">0</span></button>
+      <button class="mode-tab" data-view="badges">🏅 成就勋章</button>
+    </nav>
+
+    <div id="appStage"></div>
+  </main>
+
+  <footer>
+    <div class="container">
+      <strong>小小探险岛 · Little Explorer Academy</strong> · 免费开源儿童学习乐园（纯本地保存学习进度）<br />
+      <span style="display:inline-block;margin-top:6px;">
+        知识图谱与题库数据源自开源项目
+        <a href="https://github.com/xiaoyang111222/cn-math-taxonomy" target="_blank" rel="noopener" style="color:#dd580a;font-weight:700;">cn-math-taxonomy</a>
+        （CC BY-NC 4.0，仅用于非商业个人学习）
+      </span>
+    </div>
+  </footer>
+
+  <!-- Quiz Challenge Modal -->
+  <div class="modal-overlay" id="quizModal" role="dialog" aria-modal="true" aria-hidden="true">
+    <div class="quiz-card" id="quizCard"></div>
+  </div>
+
+  <!-- Parent Companion Modal -->
+  <div class="modal-overlay" id="parentModal" role="dialog" aria-modal="true" aria-hidden="true">
+    <div class="quiz-card" id="parentCard" style="max-width: 620px;"></div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

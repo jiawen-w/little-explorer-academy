@@ -1,0 +1,1059 @@
+import { PETS, getPetLevel, renderPetSvg } from './utils/pets.js'
+import {
+  playCorrectSound,
+  playWrongSound,
+  playLevelUpSound,
+  playPopSound,
+  speakText,
+  stopSpeaking,
+  fireConfetti,
+  setMuted,
+  isMuted,
+} from './utils/sound.js'
+
+const STORAGE_KEY = 'little_explorer_state_v1'
+
+const SUBJECT_META = {
+  all: { label: '全部学科', icon: '🌈', cls: '' },
+  math: { label: '数学', icon: '🔢', cls: 'subj-math' },
+  chinese: { label: '语文', icon: '📖', cls: 'subj-chinese' },
+  science: { label: '科学', icon: '🔬', cls: 'subj-science' },
+  morality: { label: '道德与法治', icon: '🌻', cls: 'subj-morality' },
+  english: { label: '英语', icon: '🔤', cls: 'subj-english' },
+}
+
+const GRADE_ISLANDS = [
+  { g: 1, name: '一年级', island: '启蒙阳光岛' },
+  { g: 2, name: '二年级', island: '童话森林岛' },
+  { g: 3, name: '三年级', island: '彩虹风车岛' },
+  { g: 4, name: '四年级', island: '奇幻海洋岛' },
+  { g: 5, name: '五年级', island: '星辰火山岛' },
+  { g: 6, name: '六年级', island: '毕业魔法岛' },
+]
+
+const SNACKS = [
+  { id: 'apple', name: '脆脆小苹果', icon: '🍎', cost: 15, xp: 20, msg: '咔嚓咔嚓！好甜呀～' },
+  { id: 'cake', name: '草莓纸杯蛋糕', icon: '🧁', cost: 30, xp: 45, msg: '哇塞！最爱吃蛋糕啦！' },
+  { id: 'candy', name: '彩虹能量糖', icon: '🌈', cost: 50, xp: 85, msg: '能量满满！我们继续探险吧！' },
+]
+
+const ACHIEVEMENTS = [
+  { id: 'first', icon: '🌟', title: '初次起航', desc: '完成第 1 道题目', check: (s) => s.totalCorrect >= 1 },
+  { id: 'streak5', icon: '🔥', title: '五连击小超人', desc: '连续答对 5 题', check: (s) => s.bestStreak >= 5 },
+  { id: 'topics3', icon: '🗺️', title: '小小探险家', desc: '点亮 3 个知识点关卡', check: (s) => s.completedTopics.length >= 3 },
+  { id: 'topics10', icon: '🏆', title: '闯关大明星', desc: '点亮 10 个知识点关卡', check: (s) => s.completedTopics.length >= 10 },
+  { id: 'pet2', icon: '🦖', title: '最佳拍档', desc: '把小伙伴养到 2 级', check: (s) => getPetLevel(s.petXp).level >= 2 },
+  { id: 'pet4', icon: '👑', title: '彩虹魔法师', desc: '把小伙伴养到满级 4 级', check: (s) => getPetLevel(s.petXp).level >= 4 },
+  { id: 'stars100', icon: '💰', title: '星星小富翁', desc: '累计赚取 100 颗星星币', check: (s) => s.totalStarsEarned >= 100 },
+  { id: 'clearWrong', icon: '💪', title: '知错就改小英雄', desc: '在错题加油站攻克 1 道错题', check: (s) => s.fixedWrongCount >= 1 },
+]
+
+function loadState() {
+  const fallback = {
+    grade: 1,
+    subject: 'all',
+    semester: 'all',
+    petId: 'dino',
+    petXp: 0,
+    stars: 30, // Welcome gift so kids can feed pet right away too!
+    totalStarsEarned: 30,
+    totalCorrect: 0,
+    bestStreak: 0,
+    fixedWrongCount: 0,
+    autoSpeak: true,
+    completedTopics: [],
+    wrongQuestions: [], // { q, topicId, topicName, grade }
+  }
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY)
+    return raw ? { ...fallback, ...JSON.parse(raw) } : fallback
+  } catch {
+    return fallback
+  }
+}
+
+const state = loadState()
+const saveState = () => localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
+
+// Data caches
+let manifest = null
+let depsMap = {}
+const topicsCache = new Map()
+const questionsCache = new Map()
+const allTopicsIndex = new Map()
+
+let currentView = 'map'
+let searchKeyword = ''
+let activeQuiz = null
+
+const stageEl = document.getElementById('appStage')
+const quizModal = document.getElementById('quizModal')
+const quizCard = document.getElementById('quizCard')
+const parentModal = document.getElementById('parentModal')
+const parentCard = document.getElementById('parentCard')
+const toastEl = document.getElementById('toast')
+
+let toastTimer = null
+function showToast(msg) {
+  toastEl.textContent = msg
+  toastEl.classList.add('show')
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2600)
+}
+
+function updateHud() {
+  document.getElementById('hudStars').textContent = state.stars
+  document.getElementById('hudDone').textContent = state.completedTopics.length
+  document.getElementById('wrongBadge').textContent = state.wrongQuestions.length
+}
+
+async function ensureGradeData(grade) {
+  if (!manifest) {
+    const [mRes, dRes] = await Promise.all([
+      fetch('./data/manifest.json'),
+      fetch('./data/deps-elementary.json'),
+    ])
+    manifest = await mRes.json()
+    depsMap = await dRes.json()
+  }
+  if (!topicsCache.has(grade)) {
+    const [tRes, qRes] = await Promise.all([
+      fetch(`./data/topics-g${grade}.json`),
+      fetch(`./data/questions-g${grade}.json`),
+    ])
+    const topics = await tRes.json()
+    const questions = await qRes.json()
+    topicsCache.set(grade, topics)
+    questionsCache.set(grade, questions)
+    topics.forEach((t) => allTopicsIndex.set(t.id, t))
+  }
+}
+
+function getCurrentPet() {
+  return PETS.find((p) => p.id === state.petId) || PETS[0]
+}
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+}
+
+/* ==========================================================================
+   VIEW 1: Adventure Island Map
+   ========================================================================== */
+async function renderMapView() {
+  stageEl.innerHTML = `<div class="panel-card" style="text-align:center;padding:48px;font-weight:800;color:var(--ink-soft);">🏝️ 正在打开魔法探险岛...</div>`
+  await ensureGradeData(state.grade)
+
+  const topics = topicsCache.get(state.grade) || []
+  const qMap = questionsCache.get(state.grade) || {}
+  const pet = getCurrentPet()
+  const petLv = getPetLevel(state.petXp)
+  const islandMeta = GRADE_ISLANDS.find((x) => x.g === state.grade) || GRADE_ISLANDS[0]
+
+  // Available subjects in this grade
+  const availSubjects = ['all', ...new Set(topics.map((t) => t.subject))]
+  if (!availSubjects.includes(state.subject)) state.subject = 'all'
+
+  const renderChaptersHtml = () => {
+    const filtered = topics.filter((t) => {
+      if (state.subject !== 'all' && t.subject !== state.subject) return false
+      if (state.semester !== 'all' && t.semester !== state.semester) return false
+      if (searchKeyword.trim()) {
+        const kw = searchKeyword.trim().toLowerCase()
+        const hay = `${t.name} ${t.chapter} ${t.description} ${t.domain}`.toLowerCase()
+        if (!hay.includes(kw)) return false
+      }
+      return true
+    })
+
+    const chapterGroups = new Map()
+    for (const t of filtered) {
+      const ch = t.chapter || `${islandMeta.name}${t.semester}册 · 综合探险`
+      if (!chapterGroups.has(ch)) chapterGroups.set(ch, [])
+      chapterGroups.get(ch).push(t)
+    }
+
+    if (chapterGroups.size === 0) {
+      return `<div class="panel-card" style="text-align:center;padding:44px;color:var(--ink-soft);font-weight:700;">没有找到匹配的关卡，试试换个关键词或学科吧！</div>`
+    }
+
+    return Array.from(chapterGroups.entries())
+      .map(
+        ([chTitle, list]) => `
+        <section class="chapter-section">
+          <div class="chapter-header">
+            <h2 class="chapter-title">🚩 ${escapeHtml(chTitle)}</h2>
+            <span class="chapter-count">${list.length} 个关卡</span>
+          </div>
+          <div class="topic-grid">
+            ${list
+              .map((t) => {
+                const m = SUBJECT_META[t.subject] || SUBJECT_META.math
+                const done = state.completedTopics.includes(t.id)
+                const rawQCount = (qMap[t.id] || []).length
+                const displayCount = rawQCount > 0 ? Math.min(4, rawQCount) : t.diag ? 1 : 0
+                return `
+                <button class="topic-card ${done ? 'done' : ''}" data-topic="${t.id}">
+                  <div>
+                    <div style="display:flex;justify-content:space-between;align-items:center;">
+                      <span class="subj-badge ${m.cls}">${m.icon} ${m.label}</span>
+                      <span style="font-size:16px;">${done ? '⭐' : '🎯'}</span>
+                    </div>
+                    <div class="topic-name">${escapeHtml(t.name)}</div>
+                    <div class="topic-desc">${escapeHtml(t.description)}</div>
+                  </div>
+                  <div class="topic-foot">
+                    <span>${done ? '已点亮 · 再玩一次' : '开始闯关 →'}</span>
+                    <span style="color:var(--ink-dim);">${displayCount} 题</span>
+                  </div>
+                </button>
+              `
+              })
+              .join('')}
+          </div>
+        </section>
+      `
+      )
+      .join('')
+  }
+
+  const gradeDoneCount = topics.filter((t) => state.completedTopics.includes(t.id)).length
+
+  stageEl.innerHTML = `
+    <!-- Pet Buddy Welcome Hero -->
+    <section class="buddy-hero">
+      <div style="cursor:pointer;" id="heroPetClick" title="点我去宠物屋喂食！">
+        ${renderPetSvg(pet.id, 'happy', petLv.level)}
+      </div>
+      <div>
+        <div class="speech-bubble">
+          👋 嗨！我是${pet.name}，今天我们在 <strong>${islandMeta.name}·${islandMeta.island}</strong> 探险！
+        </div>
+        <h1 class="hero-headline">
+          点亮星星地图，一起打怪升级吧！
+        </h1>
+        <div style="font-size:13px;color:var(--ink-soft);font-weight:700;">
+          ${petLv.badge} Lv.${petLv.level} ${petLv.title} · 本年级已点亮 <strong style="color:var(--green-dark);">${gradeDoneCount} / ${topics.length}</strong> 关
+        </div>
+        <div class="xp-track">
+          <div class="xp-fill" style="width:${petLv.pct}%;"></div>
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:10px;">
+        <button class="kbtn kbtn-orange" id="btnDailyAdventure">🎯 今日 5 题大冒险</button>
+        <button class="kbtn kbtn-green kbtn-sm" id="btnQuickStart">🚀 接着上次继续闯关</button>
+      </div>
+    </section>
+
+    <!-- 6 Grade Islands -->
+    <div class="grade-strip" role="tablist" aria-label="选择年级">
+      ${GRADE_ISLANDS.map(
+        (item) => `
+        <button class="grade-btn ${state.grade === item.g ? 'active' : ''}" data-grade="${item.g}">
+          <div class="g-num">${item.name}</div>
+          <div class="g-sub">${item.island}</div>
+        </button>
+      `
+      ).join('')}
+    </div>
+
+    <!-- Subject & Semester Filter Bar -->
+    <div class="filter-bar">
+      <div class="subj-pills">
+        ${availSubjects
+          .map((s) => {
+            const m = SUBJECT_META[s] || { label: s, icon: '📘' }
+            return `<button class="subj-pill ${state.subject === s ? 'active' : ''}" data-subj="${s}">${m.icon} ${m.label}</button>`
+          })
+          .join('')}
+      </div>
+
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+        <select id="semSelect" class="subj-pill" style="cursor:pointer;">
+          <option value="all" ${state.semester === 'all' ? 'selected' : ''}>全学年上下册</option>
+          <option value="上" ${state.semester === '上' ? 'selected' : ''}>上册</option>
+          <option value="下" ${state.semester === '下' ? 'selected' : ''}>下册</option>
+        </select>
+        <input type="search" id="topicSearch" class="search-box" placeholder="🔍 搜知识点（加减法 / 植物）" value="${escapeHtml(searchKeyword)}" />
+      </div>
+    </div>
+
+    <!-- Chapters & Topic Cards -->
+    <div id="chaptersContainer">
+      ${renderChaptersHtml()}
+    </div>
+  `
+
+  // Bindings
+  stageEl.querySelector('#heroPetClick').addEventListener('click', () => switchView('pet'))
+  stageEl.querySelector('#btnDailyAdventure').addEventListener('click', startDailyAdventure)
+  stageEl.querySelector('#btnQuickStart').addEventListener('click', () => {
+    const nextTopic = topics.find((t) => !state.completedTopics.includes(t.id)) || topics[0]
+    if (nextTopic) startTopicQuiz(nextTopic)
+  })
+
+  stageEl.querySelectorAll('[data-grade]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      playPopSound()
+      state.grade = Number(btn.dataset.grade)
+      state.subject = 'all'
+      state.semester = 'all'
+      searchKeyword = ''
+      saveState()
+      renderMapView()
+    })
+  })
+
+  stageEl.querySelectorAll('[data-subj]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      playPopSound()
+      state.subject = btn.dataset.subj
+      saveState()
+      renderMapView()
+    })
+  })
+
+  stageEl.querySelector('#semSelect').addEventListener('change', (e) => {
+    state.semester = e.target.value
+    saveState()
+    renderMapView()
+  })
+
+  const bindTopicCards = () => {
+    stageEl.querySelectorAll('[data-topic]').forEach((card) => {
+      card.addEventListener('click', () => {
+        const t = topics.find((x) => x.id === card.dataset.topic)
+        if (t) startTopicQuiz(t)
+      })
+    })
+  }
+
+  const searchInput = stageEl.querySelector('#topicSearch')
+  searchInput.addEventListener('input', (e) => {
+    searchKeyword = e.target.value
+    const box = stageEl.querySelector('#chaptersContainer')
+    if (box) {
+      box.innerHTML = renderChaptersHtml()
+      bindTopicCards()
+    }
+  })
+
+  bindTopicCards()
+}
+
+/* ==========================================================================
+   QUIZ ENGINE (Voice Reader + Choice Buttons + Kid Big Numpad)
+   ========================================================================== */
+function buildQuestionsForTopic(topic, qMap) {
+  const list = [...(qMap[topic.id] || [])]
+  // Prefer basic/medium first for younger learners, pick up to 4 questions
+  const sorted = list.sort((a, b) => {
+    const order = { basic: 0, medium: 1, advanced: 2 }
+    return (order[a.difficulty] ?? 1) - (order[b.difficulty] ?? 1)
+  })
+  const picked = sorted.slice(0, 4).map((q) => ({
+    ...q,
+    topicId: topic.id,
+    topicName: topic.name,
+    grade: topic.grade,
+  }))
+
+  // Fallback to diagnostic question if bank empty
+  if (picked.length === 0 && topic.diag) {
+    picked.push({
+      id: `${topic.id}_diag`,
+      type: 'short',
+      difficulty: 'basic',
+      prompt: topic.diag.question,
+      answer: topic.diag.answer,
+      explanation: `正确答案是：${topic.diag.answer}。${topic.description}`,
+      topicId: topic.id,
+      topicName: topic.name,
+      grade: topic.grade,
+    })
+  }
+  return picked
+}
+
+function startTopicQuiz(topic) {
+  playPopSound()
+  const qMap = questionsCache.get(topic.grade) || {}
+  const qs = buildQuestionsForTopic(topic, qMap)
+  if (!qs.length) {
+    showToast('这一关正在准备新题目，先玩下一关吧！')
+    return
+  }
+  activeQuiz = {
+    mode: 'topic',
+    title: topic.name,
+    topic,
+    questions: qs,
+    index: 0,
+    correctCount: 0,
+    streak: 0,
+    answered: false,
+    lastCorrect: false,
+    numericValue: '',
+  }
+  quizModal.classList.add('open')
+  quizModal.setAttribute('aria-hidden', 'false')
+  renderQuizStage()
+}
+
+function startDailyAdventure() {
+  playPopSound()
+  const topics = topicsCache.get(state.grade) || []
+  const qMap = questionsCache.get(state.grade) || {}
+  const bySubj = {}
+  for (const t of topics) {
+    if (!qMap[t.id]?.length) continue
+    if (!bySubj[t.subject]) bySubj[t.subject] = []
+    bySubj[t.subject].push(t)
+  }
+
+  const picked = []
+  const subjects = Object.keys(bySubj)
+  // Pick 1 question from each available subject first, then fill to 5
+  for (let round = 0; picked.length < 5 && round < 10; round++) {
+    const s = subjects[round % subjects.length]
+    if (!s) break
+    const pool = bySubj[s]
+    const t = pool[Math.floor(Math.random() * pool.length)]
+    const qList = qMap[t.id] || []
+    const q = qList[Math.floor(Math.random() * qList.length)]
+    if (q && !picked.some((x) => x.id === q.id)) {
+      picked.push({ ...q, topicId: t.id, topicName: t.name, grade: t.grade })
+    }
+  }
+
+  if (!picked.length) return showToast('当前年级暂无题目')
+  activeQuiz = {
+    mode: 'daily',
+    title: `🎯 ${state.grade}年级 · 今日 5 题大冒险`,
+    topic: null,
+    questions: picked,
+    index: 0,
+    correctCount: 0,
+    streak: 0,
+    answered: false,
+    lastCorrect: false,
+    numericValue: '',
+  }
+  quizModal.classList.add('open')
+  quizModal.setAttribute('aria-hidden', 'false')
+  renderQuizStage()
+}
+
+function startSingleWrongQuiz(wrongEntry) {
+  playPopSound()
+  activeQuiz = {
+    mode: 'review',
+    title: `🎒 错题大作战 · ${wrongEntry.topicName}`,
+    topic: allTopicsIndex.get(wrongEntry.topicId) || null,
+    questions: [{ ...wrongEntry.q, topicId: wrongEntry.topicId, topicName: wrongEntry.topicName, grade: wrongEntry.grade }],
+    index: 0,
+    correctCount: 0,
+    streak: 0,
+    answered: false,
+    lastCorrect: false,
+    numericValue: '',
+  }
+  quizModal.classList.add('open')
+  quizModal.setAttribute('aria-hidden', 'false')
+  renderQuizStage()
+}
+
+function normalizeAnswer(val) {
+  return String(val ?? '')
+    .trim()
+    .replace(/\s+/g, '')
+    .replace(/。$/g, '')
+    .toLowerCase()
+}
+
+function checkUserAnswer(q, userVal) {
+  const normUser = normalizeAnswer(userVal)
+  const normAns = normalizeAnswer(q.answer)
+  if (!normUser) return false
+  if (normUser === normAns) return true
+  // Numeric equivalence (e.g. "4.0" == "4")
+  if (!Number.isNaN(Number(normUser)) && !Number.isNaN(Number(normAns))) {
+    return Math.abs(Number(normUser) - Number(normAns)) < 1e-6
+  }
+  return false
+}
+
+function renderQuizStage() {
+  if (!activeQuiz) return
+
+  // Finished celebration screen
+  if (activeQuiz.index >= activeQuiz.questions.length) {
+    stopSpeaking()
+    const bonus = activeQuiz.mode === 'daily' ? 30 : 20
+    if (activeQuiz.correctCount > 0) {
+      state.stars += bonus
+      state.totalStarsEarned += bonus
+      state.petXp += 15
+      if (activeQuiz.topic && !state.completedTopics.includes(activeQuiz.topic.id)) {
+        state.completedTopics.push(activeQuiz.topic.id)
+      }
+      saveState()
+      updateHud()
+      playLevelUpSound()
+      fireConfetti()
+    }
+
+    const pet = getCurrentPet()
+    const petLv = getPetLevel(state.petXp)
+    quizCard.innerHTML = `
+      <div style="text-align:center;padding:12px 6px;">
+        <div style="display:flex;justify-content:center;margin-bottom:8px;">
+          ${renderPetSvg(pet.id, 'excited', petLv.level)}
+        </div>
+        <h2 style="font-size:26px;font-weight:900;color:var(--orange-dark);margin-bottom:8px;">
+          🎉 闯关大成功！你真棒！
+        </h2>
+        <p style="font-size:15px;color:var(--ink-soft);font-weight:700;margin-bottom:18px;">
+          本次答对 <strong>${activeQuiz.correctCount} / ${activeQuiz.questions.length}</strong> 题，获得通关宝箱 <strong style="color:#ca8a04;">+${activeQuiz.correctCount > 0 ? bonus : 0} ⭐ 星星币</strong>！
+        </p>
+        <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap;">
+          <button class="kbtn kbtn-orange" id="btnFinishClose">🗺️ 返回探险岛</button>
+          <button class="kbtn kbtn-green" id="btnFinishPet">🍎 去喂小伙伴</button>
+        </div>
+      </div>
+    `
+    quizCard.querySelector('#btnFinishClose').addEventListener('click', closeQuiz)
+    quizCard.querySelector('#btnFinishPet').addEventListener('click', () => {
+      closeQuiz()
+      switchView('pet')
+    })
+    return
+  }
+
+  const q = activeQuiz.questions[activeQuiz.index]
+  const pct = Math.round((activeQuiz.index / activeQuiz.questions.length) * 100)
+  const hasChoices = Array.isArray(q.choices) && q.choices.length > 0
+  const isNumeric = !hasChoices && q.type === 'numeric'
+
+  // Build readable text for Web Speech
+  const speakPrompt = hasChoices
+    ? `${q.prompt}。选项：${q.choices.map((c) => `${c.key}，${c.text}`).join('；')}`
+    : q.prompt
+
+  // Find prerequisite topics if wrong
+  const prereqIds = depsMap[q.topicId] || []
+  const prereqTopics = prereqIds.map((id) => allTopicsIndex.get(id)).filter(Boolean).slice(0, 2)
+
+  quizCard.innerHTML = `
+    <div class="quiz-top">
+      <button class="kbtn kbtn-white kbtn-sm" id="btnQuizClose">✕ 退出</button>
+      <div class="quiz-prog-track"><div class="quiz-prog-fill" style="width:${pct}%;"></div></div>
+      <span style="font-size:13px;font-weight:900;color:var(--ink-soft);">
+        ${activeQuiz.index + 1} / ${activeQuiz.questions.length}
+      </span>
+    </div>
+
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+      <span style="font-size:13px;font-weight:800;color:var(--orange-dark);">📍 ${escapeHtml(activeQuiz.title)}</span>
+      <div style="display:flex;gap:8px;align-items:center;">
+        ${activeQuiz.streak >= 2 ? `<span style="background:#fef3c7;color:#b45309;padding:4px 10px;border-radius:99px;font-size:12px;font-weight:900;">🔥 ${activeQuiz.streak} 连击</span>` : ''}
+        <button class="kbtn kbtn-blue kbtn-sm" id="btnSpeakQ">🔊 听老师读题</button>
+      </div>
+    </div>
+
+    <div class="question-box">
+      <div class="question-text">${escapeHtml(q.prompt)}</div>
+    </div>
+
+    ${
+      hasChoices
+        ? `
+      <div class="choices-grid">
+        ${q.choices
+          .map((c) => {
+            let cls = ''
+            if (activeQuiz.answered) {
+              if (c.key === q.answer) cls = 'correct'
+              else if (c.key === activeQuiz.pickedValue && !activeQuiz.lastCorrect) cls = 'wrong'
+            }
+            return `
+            <button class="choice-btn ${cls}" data-choice="${escapeHtml(c.key)}" ${activeQuiz.answered ? 'disabled' : ''}>
+              <span style="width:30px;height:30px;border-radius:10px;background:var(--bg-cream);border:2px solid var(--border);display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;">${escapeHtml(c.key)}</span>
+              <span>${escapeHtml(c.text)}</span>
+            </button>
+          `
+          })
+          .join('')}
+      </div>
+    `
+        : isNumeric
+          ? `
+      <div>
+        <input type="text" id="numDisplay" class="answer-display" value="${escapeHtml(activeQuiz.numericValue)}" placeholder="点下面数字或直接输入答案" ${activeQuiz.answered ? 'disabled' : ''} />
+        ${
+          activeQuiz.answered
+            ? ''
+            : `
+        <div class="numpad-grid">
+          ${['1', '2', '3', '⌫', '4', '5', '6', '.', '7', '8', '9', '/', '0', '-', '清空', '提交']
+            .map((k) => {
+              const isSubmit = k === '提交'
+              return `<button class="num-key ${isSubmit ? 'submit-key' : ''}" data-key="${k}">${k}</button>`
+            })
+            .join('')}
+        </div>
+        `
+        }
+      </div>
+    `
+          : `
+      <div style="display:flex;gap:10px;">
+        <input type="text" id="textAnswerInput" class="answer-display" style="margin:0;text-align:left;font-size:18px;" placeholder="在这里输入答案..." value="${escapeHtml(activeQuiz.numericValue)}" ${activeQuiz.answered ? 'disabled' : ''} />
+        <button class="kbtn kbtn-green" id="btnSubmitText" ${activeQuiz.answered ? 'disabled' : ''}>提交</button>
+      </div>
+    `
+    }
+
+    ${
+      activeQuiz.answered
+        ? `
+      <div class="feedback-box ${activeQuiz.lastCorrect ? 'ok' : 'retry'}">
+        <div style="font-size:16px;margin-bottom:4px;">
+          ${activeQuiz.lastCorrect ? '🌟 太厉害啦！答对 +10 星星币！' : `💡 没关系，我们一起看看小妙招（正确答案：${escapeHtml(q.answer)}）`}
+        </div>
+        <div>${escapeHtml(q.explanation || '继续加油，你越来越棒啦！')}</div>
+        ${
+          !activeQuiz.lastCorrect && prereqTopics.length
+            ? `
+          <div style="margin-top:10px;padding-top:8px;border-top:1px dashed rgba(154,52,18,0.25);font-size:12px;">
+            🧭 知识图谱寻根：这道题用到了前置小本领
+            ${prereqTopics.map((pt) => `<button class="kbtn kbtn-white kbtn-sm" data-prereq="${pt.id}" style="margin:4px 4px 0 4px;">复习：${escapeHtml(pt.name)}</button>`).join('')}
+          </div>
+        `
+            : ''
+        }
+        <div style="margin-top:14px;display:flex;justify-content:flex-end;gap:10px;">
+          <button class="kbtn kbtn-white kbtn-sm" id="btnSpeakExp">🔊 听解析</button>
+          <button class="kbtn kbtn-orange" id="btnNextQ">${activeQuiz.index + 1 < activeQuiz.questions.length ? '下一题 →' : '领取通关宝箱 🎁'}</button>
+        </div>
+      </div>
+    `
+        : ''
+    }
+  `
+
+  quizCard.querySelector('#btnQuizClose').addEventListener('click', closeQuiz)
+  quizCard.querySelector('#btnSpeakQ').addEventListener('click', () => speakText(speakPrompt))
+
+  if (!activeQuiz.answered && state.autoSpeak) {
+    speakText(speakPrompt)
+  }
+
+  const submitAnswer = (val) => {
+    if (activeQuiz.answered) return
+    const ok = checkUserAnswer(q, val)
+    activeQuiz.answered = true
+    activeQuiz.lastCorrect = ok
+    activeQuiz.pickedValue = val
+
+    if (ok) {
+      activeQuiz.correctCount++
+      activeQuiz.streak++
+      state.stars += 10
+      state.totalStarsEarned += 10
+      state.petXp += 8
+      state.totalCorrect++
+      if (activeQuiz.streak > state.bestStreak) state.bestStreak = activeQuiz.streak
+      // If solved in wrong review, remove from wrong book!
+      const prevLen = state.wrongQuestions.length
+      state.wrongQuestions = state.wrongQuestions.filter((w) => w.q.id !== q.id)
+      if (state.wrongQuestions.length < prevLen) state.fixedWrongCount++
+      playCorrectSound()
+      fireConfetti()
+    } else {
+      activeQuiz.streak = 0
+      if (!state.wrongQuestions.some((w) => w.q.id === q.id)) {
+        state.wrongQuestions.unshift({ q, topicId: q.topicId, topicName: q.topicName, grade: q.grade })
+      }
+      playWrongSound()
+    }
+    saveState()
+    updateHud()
+    renderQuizStage()
+  }
+
+  quizCard.querySelectorAll('[data-choice]').forEach((btn) => {
+    btn.addEventListener('click', () => submitAnswer(btn.dataset.choice))
+  })
+
+  if (isNumeric) {
+    const disp = quizCard.querySelector('#numDisplay')
+    disp?.addEventListener('input', (e) => { activeQuiz.numericValue = e.target.value })
+    disp?.addEventListener('keydown', (e) => { if (e.key === 'Enter' && activeQuiz.numericValue.trim()) submitAnswer(activeQuiz.numericValue) })
+    quizCard.querySelectorAll('[data-key]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        playPopSound()
+        const k = btn.dataset.key
+        if (k === '⌫') activeQuiz.numericValue = activeQuiz.numericValue.slice(0, -1)
+        else if (k === '清空') activeQuiz.numericValue = ''
+        else if (k === '提交') {
+          if (!activeQuiz.numericValue.trim()) return showToast('先点一个数字再提交哦！')
+          submitAnswer(activeQuiz.numericValue)
+          return
+        } else {
+          activeQuiz.numericValue += k
+        }
+        if (disp) disp.value = activeQuiz.numericValue
+      })
+    })
+  } else if (!hasChoices) {
+    const inp = quizCard.querySelector('#textAnswerInput')
+    inp?.addEventListener('input', (e) => { activeQuiz.numericValue = e.target.value })
+    inp?.addEventListener('keydown', (e) => { if (e.key === 'Enter' && activeQuiz.numericValue.trim()) submitAnswer(activeQuiz.numericValue) })
+    quizCard.querySelector('#btnSubmitText')?.addEventListener('click', () => {
+      if (!activeQuiz.numericValue.trim()) return showToast('先输入答案再提交哦！')
+      submitAnswer(activeQuiz.numericValue)
+    })
+  }
+
+  quizCard.querySelector('#btnSpeakExp')?.addEventListener('click', () => {
+    speakText(q.explanation || `正确答案是${q.answer}`)
+  })
+
+  quizCard.querySelector('#btnNextQ')?.addEventListener('click', () => {
+    stopSpeaking()
+    activeQuiz.index++
+    activeQuiz.answered = false
+    activeQuiz.numericValue = ''
+    renderQuizStage()
+  })
+
+  quizCard.querySelectorAll('[data-prereq]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const pt = allTopicsIndex.get(btn.dataset.prereq)
+      if (pt) startTopicQuiz(pt)
+    })
+  })
+}
+
+function closeQuiz() {
+  stopSpeaking()
+  activeQuiz = null
+  quizModal.classList.remove('open')
+  quizModal.setAttribute('aria-hidden', 'true')
+  renderActiveView()
+}
+
+/* ==========================================================================
+   VIEW 2: My Pet House
+   ========================================================================== */
+function renderPetView() {
+  const pet = getCurrentPet()
+  const lv = getPetLevel(state.petXp)
+
+  stageEl.innerHTML = `
+    <div style="display:grid;grid-template-columns:1.1fr 1fr;gap:20px;" class="pet-layout">
+      <div class="panel-card" style="text-align:center;">
+        <div style="display:flex;justify-content:center;margin-bottom:8px;" id="petStageBox">
+          ${renderPetSvg(pet.id, 'happy', lv.level)}
+        </div>
+        <div class="speech-bubble" id="petBubble">
+          ${pet.name}：${lv.next ? `再获得 ${lv.next.minXp - state.petXp} 成长值就能进化啦！` : '我已经是最强的彩虹魔法师啦！'}
+        </div>
+        <h2 style="font-size:24px;font-weight:900;margin-bottom:4px;">${pet.name}</h2>
+        <div style="font-size:13px;font-weight:800;color:var(--green-dark);margin-bottom:10px;">
+          ${lv.badge} Lv.${lv.level} ${lv.title}（成长值 ${state.petXp}）
+        </div>
+        <div class="xp-track" style="margin:0 auto 18px;">
+          <div class="xp-fill" style="width:${lv.pct}%;"></div>
+        </div>
+
+        <div style="font-size:13px;font-weight:800;color:var(--ink-soft);margin-bottom:10px;">点选更换学习小伙伴（全部免费）：</div>
+        <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
+          ${PETS.map(
+            (p) => `
+            <button class="kbtn ${p.id === state.petId ? 'kbtn-orange' : 'kbtn-white'} kbtn-sm" data-pick-pet="${p.id}">
+              ${p.name}
+            </button>
+          `
+          ).join('')}
+        </div>
+      </div>
+
+      <div class="panel-card">
+        <h3 style="font-size:20px;font-weight:900;margin-bottom:6px;">🍰 星星零食铺</h3>
+        <p style="font-size:13px;color:var(--ink-soft);font-weight:600;">
+          当前拥有 <strong style="color:#ca8a04;font-size:16px;">⭐ ${state.stars}</strong> 星星币，用闯关赚的星星喂养小伙伴吧！
+        </p>
+
+        <div class="snack-grid">
+          ${SNACKS.map(
+            (sn) => `
+            <div class="snack-card">
+              <div style="font-size:38px;">${sn.icon}</div>
+              <div style="font-size:14px;font-weight:900;">${sn.name}</div>
+              <div style="font-size:12px;color:var(--green-dark);font-weight:800;">+${sn.xp} 成长值</div>
+              <button class="kbtn kbtn-yellow kbtn-sm" data-feed="${sn.id}" ${state.stars < sn.cost ? 'disabled' : ''}>
+                ⭐ ${sn.cost} 喂食
+              </button>
+            </div>
+          `
+          ).join('')}
+        </div>
+
+        <div style="margin-top:20px;padding:14px;border-radius:16px;background:var(--bg-cream);font-size:13px;color:var(--ink-soft);line-height:1.6;">
+          <strong>🎓 进化路线：</strong><br />
+          Lv.1 小小萌芽 → Lv.2 快乐探险家 → Lv.3 戴上博士帽 → Lv.4 戴上金色魔法皇冠！
+        </div>
+      </div>
+    </div>
+  `
+
+  stageEl.querySelectorAll('[data-pick-pet]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      playPopSound()
+      state.petId = btn.dataset.pickPet
+      saveState()
+      renderPetView()
+      showToast(`已切换小伙伴：${getCurrentPet().name}`)
+    })
+  })
+
+  stageEl.querySelectorAll('[data-feed]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const sn = SNACKS.find((x) => x.id === btn.dataset.feed)
+      if (!sn || state.stars < sn.cost) return
+      const prevLv = getPetLevel(state.petXp).level
+      state.stars -= sn.cost
+      state.petXp += sn.xp
+      saveState()
+      updateHud()
+      const nextLv = getPetLevel(state.petXp).level
+      if (nextLv > prevLv) {
+        playLevelUpSound()
+        fireConfetti()
+        showToast(`🎉 太棒了！${getCurrentPet().name}进化到了 Lv.${nextLv}！`)
+      } else {
+        playCorrectSound()
+        showToast(`${sn.icon} ${sn.msg}（+${sn.xp} 成长值）`)
+      }
+      renderPetView()
+    })
+  })
+}
+
+/* ==========================================================================
+   VIEW 3: Wrong Questions Review Hub (with Prerequisite Root-Cause)
+   ========================================================================== */
+function renderReviewView() {
+  if (state.wrongQuestions.length === 0) {
+    stageEl.innerHTML = `
+      <div class="panel-card" style="text-align:center;padding:56px 24px;">
+        <div style="font-size:52px;margin-bottom:12px;">🎉</div>
+        <h2 style="font-size:22px;font-weight:900;margin-bottom:8px;">错题加油站空空如也！</h2>
+        <p style="font-size:14px;color:var(--ink-soft);margin-bottom:20px;">
+          你真棒！以后遇到暂时不会的题目会自动收在这里，随时可以回来打败它们！
+        </p>
+        <button class="kbtn kbtn-orange" id="btnGoMapFromReview">🗺️ 去探险岛闯关</button>
+      </div>
+    `
+    stageEl.querySelector('#btnGoMapFromReview').addEventListener('click', () => switchView('map'))
+    return
+  }
+
+  stageEl.innerHTML = `
+    <div style="display:flex;flex-direction:column;gap:14px;">
+      ${state.wrongQuestions
+        .map((w, idx) => {
+          const prereqs = (depsMap[w.topicId] || [])
+            .map((id) => allTopicsIndex.get(id))
+            .filter(Boolean)
+            .slice(0, 2)
+          return `
+          <div class="panel-card" style="display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;">
+            <div style="flex:1;min-width:240px;">
+              <div style="font-size:12px;font-weight:800;color:var(--orange-dark);margin-bottom:4px;">
+                ${w.grade}年级 · ${escapeHtml(w.topicName)}
+              </div>
+              <div style="font-size:16px;font-weight:900;margin-bottom:6px;">${escapeHtml(w.q.prompt)}</div>
+              ${
+                prereqs.length
+                  ? `<div style="font-size:12px;color:var(--ink-soft);">🧭 前置小本领：${prereqs.map((p) => `<strong>${escapeHtml(p.name)}</strong>`).join('、')}</div>`
+                  : ''
+              }
+            </div>
+            <button class="kbtn kbtn-green" data-retry="${idx}">💪 再挑战一次</button>
+          </div>
+        `
+        })
+        .join('')}
+    </div>
+  `
+
+  stageEl.querySelectorAll('[data-retry]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const entry = state.wrongQuestions[Number(btn.dataset.retry)]
+      if (entry) startSingleWrongQuiz(entry)
+    })
+  })
+}
+
+/* ==========================================================================
+   VIEW 4: Achievements & Badges
+   ========================================================================== */
+function renderBadgesView() {
+  const unlocked = ACHIEVEMENTS.filter((a) => a.check(state)).length
+  stageEl.innerHTML = `
+    <div class="panel-card" style="margin-bottom:18px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+      <div>
+        <h2 style="font-size:22px;font-weight:900;">🏅 我的荣耀勋章墙</h2>
+        <p style="font-size:13px;color:var(--ink-soft);margin-top:4px;">已点亮 <strong>${unlocked} / ${ACHIEVEMENTS.length}</strong> 枚成长勋章，继续加油收集吧！</p>
+      </div>
+      <div style="font-size:14px;font-weight:800;color:var(--orange-dark);">
+        累计答对 ${state.totalCorrect} 题 · 最高 ${state.bestStreak} 连击 🔥
+      </div>
+    </div>
+
+    <div class="topic-grid">
+      ${ACHIEVEMENTS.map((a) => {
+        const ok = a.check(state)
+        return `
+        <div class="topic-card ${ok ? 'done' : ''}" style="cursor:default;opacity:${ok ? 1 : 0.6};text-align:center;align-items:center;justify-content:center;gap:8px;">
+          <div style="font-size:44px;filter:${ok ? 'none' : 'grayscale(1)'};">${a.icon}</div>
+          <div style="font-size:16px;font-weight:900;">${a.title}</div>
+          <div style="font-size:12px;color:var(--ink-soft);">${a.desc}</div>
+          <span class="subj-badge ${ok ? 'subj-science' : ''}" style="${ok ? '' : 'background:#f3f4f6;color:#6b7280;'}">
+            ${ok ? '✓ 已获得' : '未解锁'}
+          </span>
+        </div>
+      `
+      }).join('')}
+    </div>
+  `
+}
+
+/* ==========================================================================
+   Parent Companion Modal
+   ========================================================================== */
+function openParentModal() {
+  const topics = topicsCache.get(state.grade) || []
+  const bySubj = {}
+  for (const t of topics) {
+    if (!bySubj[t.subject]) bySubj[t.subject] = { total: 0, done: 0 }
+    bySubj[t.subject].total++
+    if (state.completedTopics.includes(t.id)) bySubj[t.subject].done++
+  }
+
+  parentCard.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
+      <h2 style="font-size:20px;font-weight:900;">👨‍👩‍👧 家长伴学面板</h2>
+      <button class="kbtn kbtn-white kbtn-sm" id="btnCloseParent">✕ 关闭</button>
+    </div>
+
+    <div style="background:#fff;border:2px solid var(--border);border-radius:18px;padding:16px;margin-bottom:16px;">
+      <div style="font-size:14px;font-weight:800;margin-bottom:10px;">
+        📊 当前 ${state.grade} 年级各学科点亮进度（全小学共 ${manifest?.totalTopics || 1487} 个知识点 / ${manifest?.totalQuestions || 5948} 题）
+      </div>
+      ${Object.entries(bySubj)
+        .map(([s, stat]) => {
+          const m = SUBJECT_META[s] || { label: s, icon: '📘' }
+          const pct = Math.round((stat.done / Math.max(1, stat.total)) * 100)
+          return `
+          <div style="margin-bottom:10px;">
+            <div style="display:flex;justify-content:space-between;font-size:13px;font-weight:700;margin-bottom:4px;">
+              <span>${m.icon} ${m.label}</span>
+              <span>${stat.done} / ${stat.total} (${pct}%)</span>
+            </div>
+            <div class="xp-track" style="max-width:100%;height:9px;"><div class="xp-fill" style="width:${pct}%;"></div></div>
+          </div>
+        `
+        })
+        .join('')}
+    </div>
+
+    <div style="background:#fff;border:2px solid var(--border);border-radius:18px;padding:16px;margin-bottom:16px;display:flex;flex-direction:column;gap:12px;">
+      <label style="display:flex;align-items:center;gap:8px;font-size:14px;font-weight:700;cursor:pointer;">
+        <input type="checkbox" id="chkAutoSpeak" ${state.autoSpeak ? 'checked' : ''} style="width:18px;height:18px;accent-color:var(--orange);" />
+        新题目自动语音读题（推荐一年级孩子开启）
+      </label>
+      <div style="font-size:12px;color:var(--ink-soft);line-height:1.6;">
+        💡 全部学习进度安全保存在本设备浏览器中，无需注册账号。数据对齐教育部 2022/2025 修订版义务教育课标与人教/统编教材。
+      </div>
+    </div>
+
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+      <button class="kbtn kbtn-white kbtn-sm" id="btnResetProgress" style="color:var(--pink-dark);">🗑️ 重置学习进度</button>
+      <button class="kbtn kbtn-orange kbtn-sm" id="btnParentOk">完成</button>
+    </div>
+  `
+
+  const closeParent = () => {
+    parentModal.classList.remove('open')
+    parentModal.setAttribute('aria-hidden', 'true')
+  }
+  parentModal.classList.add('open')
+  parentModal.setAttribute('aria-hidden', 'false')
+  parentCard.querySelector('#btnCloseParent').addEventListener('click', closeParent)
+  parentCard.querySelector('#btnParentOk').addEventListener('click', closeParent)
+  parentCard.querySelector('#chkAutoSpeak').addEventListener('change', (e) => {
+    state.autoSpeak = e.target.checked
+    saveState()
+    showToast(state.autoSpeak ? '已开启自动语音读题' : '已关闭自动读题，可随时点击喇叭手动听题')
+  })
+  parentCard.querySelector('#btnResetProgress').addEventListener('click', () => {
+    if (!confirm('确定要清空所有闯关进度、星星币和宠物等级吗？')) return
+    localStorage.removeItem(STORAGE_KEY)
+    window.location.reload()
+  })
+}
+
+/* ==========================================================================
+   Navigation & Global Bindings
+   ========================================================================== */
+function switchView(view) {
+  currentView = view
+  document.querySelectorAll('.mode-tab').forEach((b) => b.classList.toggle('active', b.dataset.view === view))
+  renderActiveView()
+}
+
+function renderActiveView() {
+  if (currentView === 'map') renderMapView()
+  else if (currentView === 'pet') renderPetView()
+  else if (currentView === 'review') renderReviewView()
+  else if (currentView === 'badges') renderBadgesView()
+}
+
+document.querySelectorAll('.mode-tab').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    playPopSound()
+    switchView(btn.dataset.view)
+  })
+})
+
+document.getElementById('brandHome').addEventListener('click', () => switchView('map'))
+document.getElementById('btnParentOpen').addEventListener('click', openParentModal)
+
+const soundBtn = document.getElementById('btnSoundToggle')
+soundBtn.addEventListener('click', () => {
+  const next = !isMuted()
+  setMuted(next)
+  soundBtn.textContent = next ? '🔇 已静音' : '🔊 声音开'
+  showToast(next ? '已关闭音效和读题语音' : '声音与语音读题已开启')
+})
+
+quizModal.addEventListener('click', (e) => { if (e.target === quizModal) closeQuiz() })
+parentModal.addEventListener('click', (e) => { if (e.target === parentModal) parentModal.classList.remove('open') })
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    if (quizModal.classList.contains('open')) closeQuiz()
+    if (parentModal.classList.contains('open')) parentModal.classList.remove('open')
+  }
+})
+
+// Boot
+updateHud()
+renderActiveView()
