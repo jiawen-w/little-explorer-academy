@@ -1,0 +1,62 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "index.html"
+      - "styles/**"
+      - "js/**"
+      - "data/**"
+      - "android/**"
+      - ".github/workflows/build-apk.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: "17"
+          distribution: "temurin"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Bundle web assets into Android APK
+        run: |
+          mkdir -p android/app/src/main/assets/www
+          cp index.html android/app/src/main/assets/www/
+          cp -r styles js data android/app/src/main/assets/www/
+
+      - name: Build Debug APK
+        working-directory: android
+        run: gradle assembleDebug --no-daemon
+
+      - name: Rename APK artifact
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk LittleExplorerAcademy.apk
+          ls -lh LittleExplorerAcademy.apk
+
+      - name: Publish APK to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="latest-apk"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" LittleExplorerAcademy.apk --clobber
+          else
+            gh release create "$TAG" LittleExplorerAcademy.apk \
+              --title "小小探险岛 Android APK（最新版）" \
+              --notes "直接下载 LittleExplorerAcademy.apk 到安卓手机或平板即可安装！内置小学 1～6 年级全部 1,487 个知识点与 5,948 道真题，支持离线游玩、童声读题与语音答题。"
+          fi
