@@ -72,7 +72,7 @@ function loadState() {
   const fallback = {
     grade: 1,
     subject: 'all',
-    semester: 'all',
+    semester: '上',
     petId: 'dino',
     petAccessory: 'none',
     ownedAccessories: ['none'],
@@ -108,6 +108,7 @@ const allTopicsIndex = new Map()
 
 let currentView = 'map'
 let searchKeyword = ''
+let expandedChapters = new Set()
 let activeQuiz = null
 let activeVoiceListener = null
 let autoNextTimer = null
@@ -208,43 +209,59 @@ async function renderMapView() {
       return `<div class="panel-card" style="text-align:center;padding:44px;color:var(--ink-soft);font-weight:700;">没有找到匹配的关卡，试试换个关键词或学科吧！</div>`
     }
 
-    return Array.from(chapterGroups.entries())
-      .map(
-        ([chTitle, list]) => `
-        <section class="chapter-section">
-          <div class="chapter-header">
-            <h2 class="chapter-title">🚩 ${escapeHtml(chTitle)}</h2>
-            <span class="chapter-count">${list.length} 个关卡</span>
-          </div>
-          <div class="topic-grid">
-            ${list
-              .map((t) => {
-                const m = SUBJECT_META[t.subject] || SUBJECT_META.math
-                const done = state.completedTopics.includes(t.id)
-                const rawQCount = (qMap[t.id] || []).length
-                const displayCount = rawQCount > 0 ? Math.min(4, rawQCount) : t.diag ? 1 : 0
-                return `
-                <button class="topic-card ${done ? 'done' : ''}" data-topic="${t.id}">
-                  <div>
-                    <div style="display:flex;justify-content:space-between;align-items:center;">
-                      <span class="subj-badge ${m.cls}">${m.icon} ${m.label}</span>
-                      <span style="font-size:16px;">${done ? '⭐' : '🎯'}</span>
+    const entries = Array.from(chapterGroups.entries())
+    const isSearching = Boolean(searchKeyword.trim())
+    // Auto-expand only the first chapter with unfinished topics if user hasn't manually opened any
+    let defaultOpenKey = null
+    if (!isSearching && expandedChapters.size === 0 && entries.length > 0) {
+      const firstUnfinished = entries.find(([, list]) => list.some((t) => !state.completedTopics.includes(t.id)))
+      defaultOpenKey = (firstUnfinished || entries[0])[0]
+    }
+
+    return entries
+      .map(([chTitle, list]) => {
+        const isOpen = isSearching || expandedChapters.has(chTitle) || chTitle === defaultOpenKey
+        const chDone = list.filter((t) => state.completedTopics.includes(t.id)).length
+        return `
+        <section class="chapter-section ${isOpen ? 'open' : ''}" data-chapter-box="${escapeHtml(chTitle)}">
+          <button type="button" class="chapter-header" data-toggle-chapter="${escapeHtml(chTitle)}">
+            <h2 class="chapter-title" style="font-size:15px;">🚩 ${escapeHtml(chTitle)}</h2>
+            <span class="chapter-count">
+              <span style="color:${chDone === list.length ? 'var(--green-dark)' : 'var(--ink-soft)'};">${chDone}/${list.length} 关</span>
+              <span class="chapter-chevron">▾</span>
+            </span>
+          </button>
+          <div class="chapter-body">
+            <div class="topic-grid">
+              ${list
+                .map((t) => {
+                  const m = SUBJECT_META[t.subject] || SUBJECT_META.math
+                  const done = state.completedTopics.includes(t.id)
+                  const rawQCount = (qMap[t.id] || []).length
+                  const displayCount = rawQCount > 0 ? Math.min(4, rawQCount) : t.diag ? 1 : 0
+                  return `
+                  <button class="topic-card ${done ? 'done' : ''}" data-topic="${t.id}">
+                    <div>
+                      <div style="display:flex;justify-content:space-between;align-items:center;">
+                        <span class="subj-badge ${m.cls}">${m.icon} ${m.label}</span>
+                        <span style="font-size:16px;">${done ? '⭐' : '🎯'}</span>
+                      </div>
+                      <div class="topic-name">${escapeHtml(t.name)}</div>
+                      <div class="topic-desc">${escapeHtml(t.description)}</div>
                     </div>
-                    <div class="topic-name">${escapeHtml(t.name)}</div>
-                    <div class="topic-desc">${escapeHtml(t.description)}</div>
-                  </div>
-                  <div class="topic-foot">
-                    <span>${done ? '已点亮 · 再玩一次' : '开始闯关 →'}</span>
-                    <span style="color:var(--ink-dim);">${displayCount} 题</span>
-                  </div>
-                </button>
-              `
-              })
-              .join('')}
+                    <div class="topic-foot">
+                      <span>${done ? '已点亮 · 再玩一次' : '开始闯关 →'}</span>
+                      <span style="color:var(--ink-dim);">${displayCount} 题</span>
+                    </div>
+                  </button>
+                `
+                })
+                .join('')}
+            </div>
           </div>
         </section>
       `
-      )
+      })
       .join('')
   }
 
@@ -356,8 +373,9 @@ async function renderMapView() {
       playPopSound()
       state.grade = Number(btn.dataset.grade)
       state.subject = 'all'
-      state.semester = 'all'
+      state.semester = '上'
       searchKeyword = ''
+      expandedChapters.clear()
       saveState()
       renderMapView()
     })
@@ -367,6 +385,7 @@ async function renderMapView() {
     btn.addEventListener('click', () => {
       playPopSound()
       state.subject = btn.dataset.subj
+      expandedChapters.clear()
       saveState()
       renderMapView()
     })
@@ -374,11 +393,23 @@ async function renderMapView() {
 
   stageEl.querySelector('#semSelect').addEventListener('change', (e) => {
     state.semester = e.target.value
+    expandedChapters.clear()
     saveState()
     renderMapView()
   })
 
   const bindTopicCards = () => {
+    stageEl.querySelectorAll('[data-toggle-chapter]').forEach((hdr) => {
+      hdr.addEventListener('click', () => {
+        playPopSound()
+        const key = hdr.dataset.toggleChapter
+        const box = hdr.closest('.chapter-section')
+        const willOpen = !box.classList.contains('open')
+        box.classList.toggle('open', willOpen)
+        if (willOpen) expandedChapters.add(key)
+        else expandedChapters.delete(key)
+      })
+    })
     stageEl.querySelectorAll('[data-topic]').forEach((card) => {
       card.addEventListener('click', () => {
         const t = topics.find((x) => x.id === card.dataset.topic)

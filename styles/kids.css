@@ -264,18 +264,18 @@ button {
   background: linear-gradient(135deg, #ffffff 0%, #fff7ed 55%, #f0fdf4 100%);
   border: 3px solid var(--border);
   border-radius: var(--radius-lg);
-  padding: 24px 28px;
+  padding: 16px 22px;
   display: grid;
-  grid-template-columns: 148px 1fr auto;
-  gap: 22px;
+  grid-template-columns: 112px 1fr auto;
+  gap: 18px;
   align-items: center;
-  margin-bottom: 22px;
-  box-shadow: 0 10px 28px rgba(180, 140, 80, 0.10);
+  margin-bottom: 14px;
+  box-shadow: 0 8px 22px rgba(180, 140, 80, 0.09);
 }
 
 .pet-svg {
-  width: 136px;
-  height: 136px;
+  width: 108px;
+  height: 108px;
   display: block;
 }
 
@@ -413,26 +413,65 @@ button {
 
 .search-box:focus { border-color: var(--orange); }
 
-/* Chapter Groups & Adventure Map Cards */
+/* Chapter Groups & Collapsible Accordion */
 .chapter-section {
-  margin-bottom: 24px;
+  margin-bottom: 10px;
+  background: #fff;
+  border: 2px solid var(--border);
+  border-radius: 18px;
+  overflow: hidden;
 }
 
 .chapter-header {
+  width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  margin-bottom: 12px;
-  padding: 0 4px;
+  padding: 13px 16px;
+  background: #fffdf8;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.14s ease;
+}
+
+.chapter-header:hover {
+  background: #fff7ed;
+}
+
+.chapter-section.open .chapter-header {
+  border-bottom: 2px dashed var(--border);
+}
+
+.chapter-body {
+  padding: 14px 16px 16px;
+  display: none;
+}
+
+.chapter-section.open .chapter-body {
+  display: block;
+}
+
+.chapter-chevron {
+  font-size: 13px;
+  color: var(--orange);
+  transition: transform 0.18s ease;
+  display: inline-block;
+}
+
+.chapter-section.open .chapter-chevron {
+  transform: rotate(180deg);
 }
 
 .chapter-count {
   font-size: 12px;
   font-weight: 800;
-  color: var(--ink-dim);
+  color: var(--ink-soft);
   white-space: nowrap;
   flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .chapter-title {
@@ -742,19 +781,19 @@ button {
 .game-lobby-strip {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 14px;
-  margin-bottom: 20px;
+  gap: 12px;
+  margin-bottom: 14px;
 }
 
 .lobby-card {
-  border-radius: 22px;
-  padding: 18px 20px;
+  border-radius: 18px;
+  padding: 13px 16px;
   text-align: left;
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
   transition: transform 0.16s ease, box-shadow 0.16s ease;
-  border: 3px solid transparent;
+  border: 2.5px solid transparent;
 }
 
 .lobby-card:hover { transform: translateY(-3px); }
