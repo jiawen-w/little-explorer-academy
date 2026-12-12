@@ -53,12 +53,7 @@
 
   <footer>
     <div class="container">
-      <strong>小小探险岛 · Little Explorer Academy</strong> · 免费开源儿童学习乐园（纯本地保存学习进度）<br />
-      <span style="display:inline-block;margin-top:6px;">
-        知识图谱与题库数据源自开源项目
-        <a href="https://github.com/xiaoyang111222/cn-math-taxonomy" target="_blank" rel="noopener" style="color:#dd580a;font-weight:700;">cn-math-taxonomy</a>
-        （CC BY-NC 4.0，仅用于非商业个人学习）
-      </span>
+      🏝️ <strong>小小探险岛</strong> · 每天玩 10 分钟，快乐打怪学知识！
     </div>
   </footer>
 
@@ -67,9 +62,14 @@
     <div class="quiz-card" id="quizCard"></div>
   </div>
 
-  <!-- Parent Companion Modal -->
+  <!-- Parent Companion Modal (Math-locked) -->
   <div class="modal-overlay" id="parentModal" role="dialog" aria-modal="true" aria-hidden="true">
     <div class="quiz-card" id="parentCard" style="max-width: 620px;"></div>
+  </div>
+
+  <!-- First-time Kid Onboarding Guide Modal -->
+  <div class="modal-overlay" id="guideModal" role="dialog" aria-modal="true" aria-hidden="true">
+    <div class="quiz-card" id="guideCard" style="max-width: 520px; text-align: center;"></div>
   </div>
 
   <div class="toast" id="toast"></div>

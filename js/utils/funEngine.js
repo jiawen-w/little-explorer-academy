@@ -171,12 +171,66 @@ export function buildVisualCountingHtml(prompt) {
     }
   }
 
+  // Pattern 5: Direction / spatial awareness (面向黑板 / 上下前后左右)
+  if (/(面向黑板|上下前后左右|正对着|左手|右手|左边|右边|前面|后面)/.test(s) && !/\d+\s*[+＋\-−－]\s*\d+/.test(s)) {
+    return `
+      <div class="visual-helper">
+        <div class="vh-label">🧭 方位小剧场（想象你正面向前方站好）：</div>
+        <div style="display:flex;align-items:center;justify-content:center;gap:14px;padding:6px 0;">
+          <svg viewBox="0 0 220 104" style="width:210px;height:100px;" aria-hidden="true">
+            <rect x="64" y="6" width="92" height="22" rx="6" fill="#166534" stroke="#14532d" stroke-width="2"/>
+            <text x="110" y="21" text-anchor="middle" fill="#fff" font-size="11" font-weight="800">前（黑板方向）</text>
+            <circle cx="110" cy="54" r="13" fill="#fde68a" stroke="#d97706" stroke-width="2.5"/>
+            <circle cx="106" cy="52" r="2" fill="#78350f"/><circle cx="114" cy="52" r="2" fill="#78350f"/>
+            <path d="M105 58 Q110 62 115 58" fill="none" stroke="#78350f" stroke-width="2" stroke-linecap="round"/>
+            <text x="28" y="58" text-anchor="middle" fill="#0369a1" font-size="12" font-weight="900">← 左边</text>
+            <text x="192" y="58" text-anchor="middle" fill="#be123c" font-size="12" font-weight="900">右边 →</text>
+            <text x="110" y="94" text-anchor="middle" fill="#6b7280" font-size="11" font-weight="800">↓ 后面（背后）</text>
+          </svg>
+        </div>
+      </div>
+    `
+  }
+
+  // Pattern 6: 3D shapes (长方体 / 正方体 / 圆柱 / 球)
+  if (/(长方体|正方体|圆柱|立体图形|圆锥|球体)/.test(s)) {
+    return `
+      <div class="visual-helper">
+        <div class="vh-label">🧱 立体积木好朋友：</div>
+        <div style="display:flex;justify-content:space-around;align-items:center;gap:8px;flex-wrap:wrap;padding:4px 0;">
+          <div style="text-align:center;font-size:11px;font-weight:800;color:#0369a1;">
+            <svg viewBox="0 0 60 50" width="52" height="44"><polygon points="8,16 38,16 48,8 18,8" fill="#7dd3fc" stroke="#0284c7" stroke-width="2"/><rect x="8" y="16" width="30" height="24" fill="#38bdf8" stroke="#0284c7" stroke-width="2"/><polygon points="38,16 48,8 48,32 38,40" fill="#0ea5e9" stroke="#0284c7" stroke-width="2"/></svg>
+            <div>长方体</div>
+          </div>
+          <div style="text-align:center;font-size:11px;font-weight:800;color:#15803d;">
+            <svg viewBox="0 0 56 50" width="48" height="44"><polygon points="12,18 34,18 42,10 20,10" fill="#86efac" stroke="#16a34a" stroke-width="2"/><rect x="12" y="18" width="22" height="22" fill="#4ade80" stroke="#16a34a" stroke-width="2"/><polygon points="34,18 42,10 42,32 34,40" fill="#22c55e" stroke="#16a34a" stroke-width="2"/></svg>
+            <div>正方体</div>
+          </div>
+          <div style="text-align:center;font-size:11px;font-weight:800;color:#b45309;">
+            <svg viewBox="0 0 54 50" width="46" height="44"><path d="M12,14 v22 a15,6 0 0,0 30,0 v-22" fill="#fbbf24" stroke="#d97706" stroke-width="2"/><ellipse cx="27" cy="14" rx="15" ry="6" fill="#fde68a" stroke="#d97706" stroke-width="2"/></svg>
+            <div>圆柱</div>
+          </div>
+          <div style="text-align:center;font-size:11px;font-weight:800;color:#be123c;">
+            <svg viewBox="0 0 50 50" width="44" height="44"><circle cx="25" cy="25" r="17" fill="#fb7185" stroke="#e11d48" stroke-width="2"/><ellipse cx="19" cy="18" rx="5" ry="3" transform="rotate(-30 19 18)" fill="#fff" opacity="0.6"/></svg>
+            <div>球</div>
+          </div>
+        </div>
+      </div>
+    `
+  }
+
   return ''
 }
 
 /**
- * Collectible Gacha Sticker Album (20 cute stickers across N / R / SSR rarities)
+ * Collectible Gacha Sticker Album (20 cute stickers with kid-friendly Chinese rarities)
  */
+export const RARITY_LABEL = {
+  SSR: '👑 超级稀有',
+  R: '💎 稀有',
+  N: '🌟 普通',
+}
+
 export const STICKERS = [
   { id: 's01', icon: '🦖', name: '微笑霸王龙', rarity: 'SSR' },
   { id: 's02', icon: '🦄', name: '彩虹独角兽', rarity: 'SSR' },

@@ -3,6 +3,7 @@ import {
   pickRandomMonster,
   buildVisualCountingHtml,
   STICKERS,
+  RARITY_LABEL,
   drawRandomSticker,
 } from './utils/funEngine.js'
 import {
@@ -85,8 +86,9 @@ function loadState() {
     fixedWrongCount: 0,
     autoSpeak: true,
     voiceChatMode: false,
+    hasSeenGuide: false,
     completedTopics: [],
-    wrongQuestions: [], // { q, topicId, topicName, grade }
+    wrongQuestions: [], // { q, topicId, topicName, grade, reviewedOnce?, reviewAfter? }
   }
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
@@ -119,6 +121,8 @@ const quizModal = document.getElementById('quizModal')
 const quizCard = document.getElementById('quizCard')
 const parentModal = document.getElementById('parentModal')
 const parentCard = document.getElementById('parentCard')
+const guideModal = document.getElementById('guideModal')
+const guideCard = document.getElementById('guideCard')
 const toastEl = document.getElementById('toast')
 
 let toastTimer = null
@@ -132,7 +136,16 @@ function showToast(msg) {
 function updateHud() {
   document.getElementById('hudStars').textContent = state.stars
   document.getElementById('hudDone').textContent = state.completedTopics.length
-  document.getElementById('wrongBadge').textContent = state.wrongQuestions.length
+  const now = Date.now()
+  const activeWrong = state.wrongQuestions.filter((w) => !w.reviewAfter || w.reviewAfter <= now).length
+  document.getElementById('wrongBadge').textContent = activeWrong
+}
+
+function kidFriendlyDesc(raw) {
+  return String(raw || '')
+    .replace(/^(理解并践行|掌握并运用|能够正确|会正确|学会用|能分辨|能在|理解|掌握|认识并)/, '一起来学：')
+    .replace(/一课的基本要求，落实.*?正确做法。?/, '的校园小习惯。')
+    .trim()
 }
 
 async function ensureGradeData(grade) {
@@ -247,7 +260,7 @@ async function renderMapView() {
                         <span style="font-size:16px;">${done ? '⭐' : '🎯'}</span>
                       </div>
                       <div class="topic-name">${escapeHtml(t.name)}</div>
-                      <div class="topic-desc">${escapeHtml(t.description)}</div>
+                      <div class="topic-desc">${escapeHtml(kidFriendlyDesc(t.description))}</div>
                     </div>
                     <div class="topic-foot">
                       <span>${done ? '已点亮 · 再玩一次' : '开始闯关 →'}</span>
@@ -289,7 +302,9 @@ async function renderMapView() {
       </div>
       <div style="display:flex;flex-direction:column;gap:10px;">
         <button class="kbtn kbtn-orange" id="btnDailyAdventure">⚔️ 今日打怪大冒险</button>
-        <button class="kbtn kbtn-green kbtn-sm" id="btnQuickStart">🚀 接着上次继续闯关</button>
+        <button class="kbtn kbtn-green kbtn-sm" id="btnQuickStart">
+          ${state.completedTopics.length === 0 ? '🚀 开始我的第一关' : '🚀 接着上次继续闯关'}
+        </button>
       </div>
     </section>
 
@@ -434,21 +449,27 @@ async function renderMapView() {
 /* ==========================================================================
    QUIZ ENGINE (Voice Reader + Choice Buttons + Kid Big Numpad)
    ========================================================================== */
-function buildQuestionsForTopic(topic, qMap) {
+function buildQuestionsForTopic(topic, qMap, freshBatch = false) {
   const list = [...(qMap[topic.id] || [])]
-  // Prefer basic/medium first for younger learners, pick up to 4 questions
-  const sorted = list.sort((a, b) => {
-    const order = { basic: 0, medium: 1, advanced: 2 }
-    return (order[a.difficulty] ?? 1) - (order[b.difficulty] ?? 1)
-  })
-  const picked = sorted.slice(0, 4).map((q) => ({
+  // Fix difficulty ordering to match actual taxonomy labels: basic -> standard -> challenge
+  const diffOrder = { basic: 0, standard: 1, medium: 1, challenge: 2, advanced: 2 }
+  let ordered
+  if (freshBatch && list.length > 4) {
+    // Shuffle within same difficulty bands so kids get a fresh set of questions!
+    ordered = list
+      .map((q) => ({ q, rank: (diffOrder[q.difficulty] ?? 1) + Math.random() * 0.9 }))
+      .sort((a, b) => a.rank - b.rank)
+      .map((x) => x.q)
+  } else {
+    ordered = list.sort((a, b) => (diffOrder[a.difficulty] ?? 1) - (diffOrder[b.difficulty] ?? 1))
+  }
+  const picked = ordered.slice(0, 4).map((q) => ({
     ...q,
     topicId: topic.id,
     topicName: topic.name,
     grade: topic.grade,
   }))
 
-  // Fallback to diagnostic question if bank empty
   if (picked.length === 0 && topic.diag) {
     picked.push({
       id: `${topic.id}_diag`,
@@ -465,10 +486,10 @@ function buildQuestionsForTopic(topic, qMap) {
   return picked
 }
 
-function startTopicQuiz(topic) {
+function startTopicQuiz(topic, freshBatch = false) {
   playPopSound()
   const qMap = questionsCache.get(topic.grade) || {}
-  const qs = buildQuestionsForTopic(topic, qMap)
+  const qs = buildQuestionsForTopic(topic, qMap, freshBatch)
   if (!qs.length) {
     showToast('这一关正在准备新题目，先玩下一关吧！')
     return
@@ -536,14 +557,15 @@ function startDailyAdventure() {
   renderQuizStage()
 }
 
-function startSingleWrongQuiz(wrongEntry) {
+function startBatchWrongQuiz(entries) {
+  if (!entries.length) return
   playPopSound()
   activeQuiz = {
     mode: 'review',
-    title: `🎒 错题大作战 · ${wrongEntry.topicName}`,
-    topic: allTopicsIndex.get(wrongEntry.topicId) || null,
+    title: `🎒 错题大扫除（共 ${entries.length} 题）`,
+    topic: null,
     monster: pickRandomMonster(),
-    questions: [{ ...wrongEntry.q, topicId: wrongEntry.topicId, topicName: wrongEntry.topicName, grade: wrongEntry.grade }],
+    questions: entries.map((w) => ({ ...w.q, topicId: w.topicId, topicName: w.topicName, grade: w.grade })),
     index: 0,
     correctCount: 0,
     streak: 0,
@@ -598,7 +620,14 @@ function renderQuizStage() {
 
     const pet = getCurrentPet()
     const petLv = getPetLevel(state.petXp)
-    quizCard.innerHTML = `
+    const voiceSupported = isSpeechRecognitionSupported()
+  const ansStr = String(q.answer || '')
+  const needAdvancedKeys = state.grade >= 3 || /[./\-]/.test(ansStr)
+  const padKeys = needAdvancedKeys
+    ? ['1', '2', '3', '⌫', '4', '5', '6', '.', '7', '8', '9', '/', '0', '-', '清空', '提交']
+    : ['1', '2', '3', '4', '5', '6', '7', '8', '9', '清空', '0', '⌫', '提交']
+
+  quizCard.innerHTML = `
       <div style="text-align:center;padding:12px 6px;">
         <div style="display:flex;justify-content:center;margin-bottom:8px;">
           ${renderPetSvg(pet.id, 'excited', petLv.level, state.petAccessory)}
@@ -609,13 +638,18 @@ function renderQuizStage() {
         <p style="font-size:15px;color:var(--ink-soft);font-weight:700;margin-bottom:18px;">
           本次答对 <strong>${activeQuiz.correctCount} / ${activeQuiz.questions.length}</strong> 题，爆出大宝箱 <strong style="color:#ca8a04;">+${activeQuiz.correctCount > 0 ? bonus : 0} ⭐ 星星币</strong>！
         </p>
-        <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap;">
+        <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
+          ${activeQuiz.topic ? '<button class="kbtn kbtn-blue" id="btnReplayFresh">🔄 换一批题再挑战</button>' : ''}
           <button class="kbtn kbtn-orange" id="btnFinishGacha">🎁 去抽扭蛋机</button>
           <button class="kbtn kbtn-green" id="btnFinishPet">🍎 去喂小伙伴</button>
           <button class="kbtn kbtn-white" id="btnFinishClose">🗺️ 返回地图</button>
         </div>
       </div>
     `
+    quizCard.querySelector('#btnReplayFresh')?.addEventListener('click', () => {
+      const t = activeQuiz.topic
+      if (t) startTopicQuiz(t, true)
+    })
     quizCard.querySelector('#btnFinishClose').addEventListener('click', closeQuiz)
     quizCard.querySelector('#btnFinishGacha').addEventListener('click', () => {
       closeQuiz()
@@ -646,6 +680,13 @@ function renderQuizStage() {
   const totalHp = activeQuiz.questions.length
   const remainHp = Math.max(0, totalHp - activeQuiz.correctCount)
   const visualHelperHtml = buildVisualCountingHtml(q.prompt)
+
+  const voiceSupported = isSpeechRecognitionSupported()
+  const ansStr = String(q.answer || '')
+  const needAdvancedKeys = state.grade >= 3 || /[./\-]/.test(ansStr)
+  const padKeys = needAdvancedKeys
+    ? ['1', '2', '3', '⌫', '4', '5', '6', '.', '7', '8', '9', '/', '0', '-', '清空', '提交']
+    : ['1', '2', '3', '4', '5', '6', '7', '8', '9', '清空', '0', '⌫', '提交']
 
   quizCard.innerHTML = `
     <div class="quiz-top">
@@ -686,17 +727,37 @@ function renderQuizStage() {
         ? `
       <div class="voice-bar">
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-          <button class="mic-btn ${activeQuiz.listening ? 'listening' : ''}" id="btnVoiceAnswer">
-            ${activeQuiz.listening ? '🔴 正在听你说...（点此停止）' : '🎙️ 直接张嘴说答案'}
+          <button class="mic-btn ${activeQuiz.listening ? 'listening' : ''}" id="btnVoiceAnswer" ${voiceSupported ? '' : 'disabled'}>
+            ${
+              !voiceSupported
+                ? '🎙️ 当前浏览器不支持说话答题'
+                : activeQuiz.listening
+                  ? '🔴 正在听你说...（点此停止）'
+                  : '🎙️ 直接张嘴说答案'
+            }
           </button>
           <span class="voice-heard" id="voiceHeardText">
-            ${activeQuiz.listening ? '大声说出数字或答案就行哦～' : activeQuiz.lastHeard ? `刚刚听到：“${escapeHtml(activeQuiz.lastHeard)}”` : '不想点屏幕？直接开口告诉小伙伴！'}
+            ${
+              !voiceSupported
+                ? '请直接用手指点下面的大按钮答题哦～'
+                : activeQuiz.listening
+                  ? '慢慢想，小耳朵一直听着呢（20秒内随时说）～'
+                  : activeQuiz.lastHeard
+                    ? `刚刚听到：“${escapeHtml(activeQuiz.lastHeard)}”`
+                    : '不想点屏幕？直接开口告诉小伙伴！'
+            }
           </span>
         </div>
-        <label style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:800;color:#9a3412;cursor:pointer;">
-          <input type="checkbox" id="chkVoiceChat" ${state.voiceChatMode ? 'checked' : ''} style="width:16px;height:16px;accent-color:var(--orange);" />
-          🗣️ 读完自动听我答
-        </label>
+        ${
+          voiceSupported
+            ? `
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:800;color:#9a3412;cursor:pointer;">
+            <input type="checkbox" id="chkVoiceChat" ${state.voiceChatMode ? 'checked' : ''} style="width:16px;height:16px;accent-color:var(--orange);" />
+            🗣️ 读完自动听我答
+          </label>
+        `
+            : ''
+        }
       </div>
     `
         : ''
@@ -714,10 +775,13 @@ function renderQuizStage() {
               else if (c.key === activeQuiz.pickedValue && !activeQuiz.lastCorrect) cls = 'wrong'
             }
             return `
-            <button class="choice-btn ${cls}" data-choice="${escapeHtml(c.key)}" ${activeQuiz.answered ? 'disabled' : ''}>
-              <span style="width:30px;height:30px;border-radius:10px;background:var(--bg-cream);border:2px solid var(--border);display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;">${escapeHtml(c.key)}</span>
-              <span>${escapeHtml(c.text)}</span>
-            </button>
+            <div class="choice-wrap">
+              <button class="choice-btn ${cls}" data-choice="${escapeHtml(c.key)}" ${activeQuiz.answered ? 'disabled' : ''}>
+                <span style="width:30px;height:30px;border-radius:10px;background:var(--bg-cream);border:2px solid var(--border);display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;">${escapeHtml(c.key)}</span>
+                <span>${escapeHtml(c.text)}</span>
+              </button>
+              <button type="button" class="choice-speak-btn" data-speak-opt="${escapeHtml(c.text)}" title="听这个选项怎么读">🔊</button>
+            </div>
           `
           })
           .join('')}
@@ -731,11 +795,12 @@ function renderQuizStage() {
           activeQuiz.answered
             ? ''
             : `
-        <div class="numpad-grid">
-          ${['1', '2', '3', '⌫', '4', '5', '6', '.', '7', '8', '9', '/', '0', '-', '清空', '提交']
+        <div class="numpad-grid ${needAdvancedKeys ? '' : 'simple-pad'}">
+          ${padKeys
             .map((k) => {
               const isSubmit = k === '提交'
-              return `<button class="num-key ${isSubmit ? 'submit-key' : ''}" data-key="${k}">${k}</button>`
+              const spanStyle = !needAdvancedKeys && isSubmit ? 'grid-column: 1 / -1;' : ''
+              return `<button class="num-key ${isSubmit ? 'submit-key' : ''}" data-key="${k}" style="${spanStyle}">${isSubmit ? '✓ 提交答案' : k}</button>`
             })
             .join('')}
         </div>
@@ -763,8 +828,8 @@ function renderQuizStage() {
           !activeQuiz.lastCorrect && prereqTopics.length
             ? `
           <div style="margin-top:10px;padding-top:8px;border-top:1px dashed rgba(154,52,18,0.25);font-size:12px;">
-            🧭 知识图谱寻根：这道题用到了前置小本领
-            ${prereqTopics.map((pt) => `<button class="kbtn kbtn-white kbtn-sm" data-prereq="${pt.id}" style="margin:4px 4px 0 4px;">复习：${escapeHtml(pt.name)}</button>`).join('')}
+            💡 这道题要先学会：
+            ${prereqTopics.map((pt) => `<button class="kbtn kbtn-white kbtn-sm" data-prereq="${pt.id}" style="margin:4px 4px 0 4px;">先练：${escapeHtml(pt.name)}</button>`).join('')}
           </div>
         `
             : ''
@@ -904,16 +969,31 @@ function renderQuizStage() {
       state.petXp += 8
       state.totalCorrect++
       if (activeQuiz.streak > state.bestStreak) state.bestStreak = activeQuiz.streak
-      // If solved in wrong review, remove from wrong book!
-      const prevLen = state.wrongQuestions.length
-      state.wrongQuestions = state.wrongQuestions.filter((w) => w.q.id !== q.id)
-      if (state.wrongQuestions.length < prevLen) state.fixedWrongCount++
+      // Spaced repetition for wrong questions:
+      // 1st correct review -> schedule 2nd review in 2 days; 2nd correct -> permanently mastered!
+      const existingWrong = state.wrongQuestions.find((w) => w.q.id === q.id)
+      if (existingWrong) {
+        if (existingWrong.reviewedOnce) {
+          state.wrongQuestions = state.wrongQuestions.filter((w) => w.q.id !== q.id)
+          state.fixedWrongCount++
+          showToast('🏆 太棒了！这道错题连续巩固两次，彻底消灭啦！')
+        } else {
+          existingWrong.reviewedOnce = true
+          existingWrong.reviewAfter = Date.now() + 2 * 24 * 60 * 60 * 1000
+          state.fixedWrongCount++
+          showToast('✨ 订正成功！2 天后再来巩固一次就彻底记住啦～')
+        }
+      }
       playCorrectSound()
       fireConfetti()
     } else {
       activeQuiz.streak = 0
-      if (!state.wrongQuestions.some((w) => w.q.id === q.id)) {
-        state.wrongQuestions.unshift({ q, topicId: q.topicId, topicName: q.topicName, grade: q.grade })
+      const existing = state.wrongQuestions.find((w) => w.q.id === q.id)
+      if (existing) {
+        existing.reviewedOnce = false
+        existing.reviewAfter = 0
+      } else {
+        state.wrongQuestions.unshift({ q, topicId: q.topicId, topicName: q.topicName, grade: q.grade, reviewedOnce: false, reviewAfter: 0 })
       }
       playWrongSound()
     }
@@ -939,6 +1019,12 @@ function renderQuizStage() {
 
   quizCard.querySelectorAll('[data-choice]').forEach((btn) => {
     btn.addEventListener('click', () => submitAnswer(btn.dataset.choice))
+  })
+  quizCard.querySelectorAll('[data-speak-opt]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      speakText(btn.dataset.speakOpt)
+    })
   })
 
   if (isNumeric) {
@@ -1086,6 +1172,13 @@ function startBubbleMathGame() {
     })
   }
 
+  const voiceSupported = isSpeechRecognitionSupported()
+  const ansStr = String(q.answer || '')
+  const needAdvancedKeys = state.grade >= 3 || /[./\-]/.test(ansStr)
+  const padKeys = needAdvancedKeys
+    ? ['1', '2', '3', '⌫', '4', '5', '6', '.', '7', '8', '9', '/', '0', '-', '清空', '提交']
+    : ['1', '2', '3', '4', '5', '6', '7', '8', '9', '清空', '0', '⌫', '提交']
+
   quizCard.innerHTML = `
     <div class="quiz-top">
       <button class="kbtn kbtn-white kbtn-sm" id="btnCloseBubble">✕ 退出</button>
@@ -1117,7 +1210,14 @@ function startBubbleMathGame() {
       updateHud()
       playLevelUpSound()
       fireConfetti()
-      quizCard.innerHTML = `
+      const voiceSupported = isSpeechRecognitionSupported()
+  const ansStr = String(q.answer || '')
+  const needAdvancedKeys = state.grade >= 3 || /[./\-]/.test(ansStr)
+  const padKeys = needAdvancedKeys
+    ? ['1', '2', '3', '⌫', '4', '5', '6', '.', '7', '8', '9', '/', '0', '-', '清空', '提交']
+    : ['1', '2', '3', '4', '5', '6', '7', '8', '9', '清空', '0', '⌫', '提交']
+
+  quizCard.innerHTML = `
         <div style="text-align:center;padding:20px 10px;">
           <div style="font-size:58px;margin-bottom:8px;">🎈🎉</div>
           <h2 style="font-size:26px;font-weight:900;color:#0369a1;margin-bottom:8px;">时间到！戳破了 ${score} 个泡泡！</h2>
@@ -1158,8 +1258,19 @@ function renderPetView() {
         <div style="font-size:13px;font-weight:800;color:var(--green-dark);margin-bottom:10px;">
           ${lv.badge} Lv.${lv.level} ${lv.title}（成长值 ${state.petXp}）
         </div>
-        <div class="xp-track" style="margin:0 auto 18px;">
+        <div class="xp-track" style="margin:0 auto 14px;">
           <div class="xp-fill" style="width:${lv.pct}%;"></div>
+        </div>
+
+        <!-- Quick Feed Strip right under pet for effortless mobile access -->
+        <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-bottom:16px;">
+          ${SNACKS.map(
+            (sn) => `
+            <button class="kbtn kbtn-yellow kbtn-sm" data-feed="${sn.id}" ${state.stars < sn.cost ? 'disabled' : ''}>
+              ${sn.icon} 喂${sn.name.slice(0, 2)} (⭐${sn.cost})
+            </button>
+          `
+          ).join('')}
         </div>
 
         <div style="font-size:13px;font-weight:800;color:var(--ink-soft);margin-bottom:10px;">点选更换学习小伙伴（全部免费）：</div>
@@ -1299,7 +1410,7 @@ function renderGachaView() {
     <div class="panel-card" style="margin-bottom:20px;">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:8px;">
         <h3 style="font-size:19px;font-weight:900;">📖 我的贴纸收集册（${state.ownedStickers.length} / ${STICKERS.length}）</h3>
-        <span style="font-size:12px;font-weight:800;color:var(--ink-soft);">👑 SSR 金卡 4 张 · 💎 R 稀有 6 张 · 🌟 普通 10 张</span>
+        <span style="font-size:12px;font-weight:800;color:var(--ink-soft);">👑 超级稀有 4 张 · 💎 稀有 6 张 · 🌟 普通 10 张</span>
       </div>
       <div class="sticker-grid">
         ${STICKERS.map((st) => {
@@ -1310,7 +1421,7 @@ function renderGachaView() {
               <div style="font-size:38px;">${owned ? st.icon : '❓'}</div>
               <div style="font-size:13px;font-weight:900;">${owned ? st.name : '未解锁贴纸'}</div>
               <span class="subj-badge" style="background:${st.rarity === 'SSR' ? '#fef08a;color:#854d0e' : st.rarity === 'R' ? '#e0f2fe;color:#0369a1' : '#f3f4f6;color:#6b7280'};">
-                ${st.rarity}
+                ${RARITY_LABEL[st.rarity] || '🌟 普通'}
               </span>
             </div>
           `
@@ -1358,7 +1469,7 @@ function renderGachaView() {
       fireConfetti()
       showToast(
         isNew
-          ? `🎉 抽到新贴纸 [${prize.rarity}] ${prize.icon} ${prize.name}！`
+          ? `🎉 抽到新贴纸 [${RARITY_LABEL[prize.rarity]}] ${prize.icon} ${prize.name}！`
           : `抽到重复贴纸 ${prize.icon} ${prize.name}，自动返还 +8 星星币！`
       )
       renderGachaView()
@@ -1385,28 +1496,45 @@ function renderReviewView() {
     return
   }
 
+  const now = Date.now()
+  const dueList = state.wrongQuestions.filter((w) => !w.reviewAfter || w.reviewAfter <= now)
+  const waitingList = state.wrongQuestions.filter((w) => w.reviewAfter && w.reviewAfter > now)
+
   stageEl.innerHTML = `
-    <div style="display:flex;flex-direction:column;gap:14px;">
+    <div class="panel-card" style="margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+      <div>
+        <div style="font-size:17px;font-weight:900;">🎒 错题加油站（待挑战 ${dueList.length} 题${waitingList.length ? ` · 待巩固 ${waitingList.length} 题` : ''}）</div>
+        <div style="font-size:12px;color:var(--ink-soft);margin-top:3px;">每道错题答对后，2 天后会再提醒巩固一次，连续答对 2 次彻底消灭！</div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button class="kbtn kbtn-orange kbtn-sm" id="btnPracticeAllWrong" ${dueList.length === 0 ? 'disabled' : ''}>🔥 全部待挑战一起练 (${dueList.length})</button>
+        <button class="kbtn kbtn-white kbtn-sm" id="btnClearWrongBook" style="color:var(--pink-dark);">🧹 清空错题本</button>
+      </div>
+    </div>
+
+    <div style="display:flex;flex-direction:column;gap:12px;">
       ${state.wrongQuestions
         .map((w, idx) => {
+          const isWaiting = w.reviewAfter && w.reviewAfter > now
           const prereqs = (depsMap[w.topicId] || [])
             .map((id) => allTopicsIndex.get(id))
             .filter(Boolean)
             .slice(0, 2)
           return `
-          <div class="panel-card" style="display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;">
+          <div class="panel-card" style="display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;opacity:${isWaiting ? 0.72 : 1};">
             <div style="flex:1;min-width:240px;">
               <div style="font-size:12px;font-weight:800;color:var(--orange-dark);margin-bottom:4px;">
                 ${w.grade}年级 · ${escapeHtml(w.topicName)}
+                ${isWaiting ? '<span style="margin-left:8px;background:#dcfce7;color:#15803d;padding:2px 8px;border-radius:99px;">✨ 已订正 · 2天后再巩固</span>' : w.reviewedOnce ? '<span style="margin-left:8px;background:#fef3c7;color:#b45309;padding:2px 8px;border-radius:99px;">🔔 巩固时间到</span>' : ''}
               </div>
               <div style="font-size:16px;font-weight:900;margin-bottom:6px;">${escapeHtml(w.q.prompt)}</div>
               ${
                 prereqs.length
-                  ? `<div style="font-size:12px;color:var(--ink-soft);">🧭 前置小本领：${prereqs.map((p) => `<strong>${escapeHtml(p.name)}</strong>`).join('、')}</div>`
+                  ? `<div style="font-size:12px;color:var(--ink-soft);">💡 这道题要先学会：${prereqs.map((p) => `<strong>${escapeHtml(p.name)}</strong>`).join('、')}</div>`
                   : ''
               }
             </div>
-            <button class="kbtn kbtn-green" data-retry="${idx}">💪 再挑战一次</button>
+            <button class="kbtn kbtn-green kbtn-sm" data-retry="${idx}">💪 ${isWaiting ? '提前巩固' : '再挑战一次'}</button>
           </div>
         `
         })
@@ -1414,51 +1542,67 @@ function renderReviewView() {
     </div>
   `
 
+  stageEl.querySelector('#btnPracticeAllWrong')?.addEventListener('click', () => startBatchWrongQuiz(dueList))
+  stageEl.querySelector('#btnClearWrongBook')?.addEventListener('click', () => {
+    if (!confirm('确定清空错题加油站里的所有记录吗？（不会影响星星币、贴纸和宠物等级）')) return
+    state.wrongQuestions = []
+    saveState()
+    updateHud()
+    renderReviewView()
+    showToast('已清空错题加油站')
+  })
+
   stageEl.querySelectorAll('[data-retry]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const entry = state.wrongQuestions[Number(btn.dataset.retry)]
-      if (entry) startSingleWrongQuiz(entry)
+      if (entry) startBatchWrongQuiz([entry])
     })
   })
 }
 
 /* ==========================================================================
-   VIEW 4: Achievements & Badges
+   Parent Companion Modal (Protected with Adult Multiplication Gate)
    ========================================================================== */
-function renderBadgesView() {
-  const unlocked = ACHIEVEMENTS.filter((a) => a.check(state)).length
-  stageEl.innerHTML = `
-    <div class="panel-card" style="margin-bottom:18px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
-      <div>
-        <h2 style="font-size:22px;font-weight:900;">🏅 我的荣耀勋章墙</h2>
-        <p style="font-size:13px;color:var(--ink-soft);margin-top:4px;">已点亮 <strong>${unlocked} / ${ACHIEVEMENTS.length}</strong> 枚成长勋章，继续加油收集吧！</p>
-      </div>
-      <div style="font-size:14px;font-weight:800;color:var(--orange-dark);">
-        累计答对 ${state.totalCorrect} 题 · 最高 ${state.bestStreak} 连击 🔥
-      </div>
-    </div>
+function openParentGate() {
+  const a = 6 + Math.floor(Math.random() * 4) // 6..9
+  const b = 6 + Math.floor(Math.random() * 4) // 6..9
+  const ans = a * b
 
-    <div class="topic-grid">
-      ${ACHIEVEMENTS.map((a) => {
-        const ok = a.check(state)
-        return `
-        <div class="topic-card ${ok ? 'done' : ''}" style="cursor:default;opacity:${ok ? 1 : 0.6};text-align:center;align-items:center;justify-content:center;gap:8px;">
-          <div style="font-size:44px;filter:${ok ? 'none' : 'grayscale(1)'};">${a.icon}</div>
-          <div style="font-size:16px;font-weight:900;">${a.title}</div>
-          <div style="font-size:12px;color:var(--ink-soft);">${a.desc}</div>
-          <span class="subj-badge ${ok ? 'subj-science' : ''}" style="${ok ? '' : 'background:#f3f4f6;color:#6b7280;'}">
-            ${ok ? '✓ 已获得' : '未解锁'}
-          </span>
-        </div>
-      `
-      }).join('')}
+  parentCard.innerHTML = `
+    <div style="text-align:center;padding:8px 4px;">
+      <div style="font-size:44px;margin-bottom:6px;">🔐</div>
+      <h2 style="font-size:20px;font-weight:900;margin-bottom:6px;">家长专属通道</h2>
+      <p style="font-size:13px;color:var(--ink-soft);margin-bottom:16px;">请爸爸妈妈算一算下面这道题，防止小朋友误点哦：</p>
+      <div style="font-size:28px;font-weight:900;color:var(--orange-dark);margin-bottom:14px;">${a} × ${b} = ?</div>
+      <input type="number" id="parentGateInput" class="answer-display" style="max-width:200px;margin:0 auto 14px;" placeholder="输入答案" />
+      <div style="display:flex;gap:10px;justify-content:center;">
+        <button class="kbtn kbtn-white kbtn-sm" id="btnCancelGate">取消</button>
+        <button class="kbtn kbtn-orange kbtn-sm" id="btnUnlockParent">解锁进入</button>
+      </div>
     </div>
   `
-}
+  parentModal.classList.add('open')
+  parentModal.setAttribute('aria-hidden', 'false')
 
-/* ==========================================================================
-   Parent Companion Modal
-   ========================================================================== */
+  const inp = parentCard.querySelector('#parentGateInput')
+  setTimeout(() => inp?.focus(), 60)
+
+  const checkGate = () => {
+    if (Number(inp.value) === ans) {
+      openParentModal()
+    } else {
+      showToast('答案不对哦，请爸爸妈妈帮忙输入～')
+      inp.value = ''
+      inp.focus()
+    }
+  }
+  parentCard.querySelector('#btnCancelGate').addEventListener('click', () => {
+    parentModal.classList.remove('open')
+    parentModal.setAttribute('aria-hidden', 'true')
+  })
+  parentCard.querySelector('#btnUnlockParent').addEventListener('click', checkGate)
+  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') checkGate() })
+}
 function openParentModal() {
   const topics = topicsCache.get(state.grade) || []
   const bySubj = {}
@@ -1553,8 +1697,14 @@ function openParentModal() {
       </details>
     </div>
 
+    <div style="background:#fff;border:2px solid var(--border);border-radius:16px;padding:12px 14px;margin-bottom:14px;font-size:11px;color:var(--ink-soft);line-height:1.6;">
+      📚 <strong>关于与数据来源：</strong>本应用知识图谱与题库源自开源项目
+      <a href="https://github.com/xiaoyang111222/cn-math-taxonomy" target="_blank" rel="noopener" style="color:var(--orange-dark);font-weight:700;">cn-math-taxonomy</a>
+      （遵循 CC BY-NC 4.0 协议，仅限非商业个人与家庭学习使用）。全部进度保存在本机浏览器，不上传隐私。
+    </div>
+
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
-      <button class="kbtn kbtn-white kbtn-sm" id="btnResetProgress" style="color:var(--pink-dark);">🗑️ 重置学习进度</button>
+      <button class="kbtn kbtn-white kbtn-sm" id="btnResetProgress" style="color:var(--pink-dark);">⚠️ 清空全部进度（含星星/贴纸/宠物）</button>
       <button class="kbtn kbtn-orange kbtn-sm" id="btnParentOk">完成</button>
     </div>
   `
@@ -1628,7 +1778,36 @@ document.querySelectorAll('.mode-tab').forEach((btn) => {
 })
 
 document.getElementById('brandHome').addEventListener('click', () => switchView('map'))
-document.getElementById('btnParentOpen').addEventListener('click', openParentModal)
+document.getElementById('btnParentOpen').addEventListener('click', openParentGate)
+
+/* First-time 3-step Kid Onboarding Guide */
+function showOnboardingGuide() {
+  if (state.hasSeenGuide) return
+  const pet = getCurrentPet()
+  guideCard.innerHTML = `
+    <div style="display:flex;justify-content:center;margin-bottom:6px;">
+      ${renderPetSvg(pet.id, 'excited', 1, state.petAccessory)}
+    </div>
+    <h2 style="font-size:22px;font-weight:900;color:var(--orange-dark);margin-bottom:10px;">
+      👋 欢迎来到小小探险岛！
+    </h2>
+    <div style="text-align:left;background:#fff;border:2px solid var(--border);border-radius:18px;padding:14px 16px;font-size:14px;font-weight:700;line-height:1.85;margin-bottom:16px;">
+      <div>1️⃣ <strong>点彩色卡片去打怪兽</strong>：答对题目赚 ⭐ 星星币！</div>
+      <div>2️⃣ <strong>不会认字点 🔊 小喇叭</strong>：可爱童声读给你听，还能直接说话答！</div>
+      <div>3️⃣ <strong>用星星币玩扭蛋 &amp; 换装</strong>：抽稀有恐龙贴纸、给小宠物戴墨镜！</div>
+    </div>
+    <button class="kbtn kbtn-orange" id="btnGuideStart" style="width:100%;">🚀 我知道啦，开始探险！</button>
+  `
+  guideModal.classList.add('open')
+  guideModal.setAttribute('aria-hidden', 'false')
+  guideCard.querySelector('#btnGuideStart').addEventListener('click', () => {
+    playPopSound()
+    state.hasSeenGuide = true
+    saveState()
+    guideModal.classList.remove('open')
+    guideModal.setAttribute('aria-hidden', 'true')
+  })
+}
 
 const soundBtn = document.getElementById('btnSoundToggle')
 soundBtn.addEventListener('click', () => {
@@ -1650,3 +1829,4 @@ window.addEventListener('keydown', (e) => {
 // Boot
 updateHud()
 renderActiveView()
+showOnboardingGuide()
