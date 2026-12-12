@@ -812,17 +812,16 @@ function renderQuizStage() {
       micBtn.classList.add('listening')
       micBtn.textContent = '🔴 正在听你说...（点此停止）'
     }
-    if (heardEl) heardEl.textContent = '小耳朵竖起来啦，请大声说出答案～'
+    if (heardEl) heardEl.textContent = '慢慢想，小耳朵一直听着呢（20秒内随时说）～'
 
     activeVoiceListener = createVoiceListener({
       lang: /[a-zA-Z]{5,}/.test(q.prompt) && !/[\u4e00-\u9fa5]/.test(q.prompt) ? 'en-US' : 'zh-CN',
+      maxWaitMs: 20000,
       onInterim: (txt) => {
         if (heardEl) heardEl.textContent = `听到：“${txt}”...`
       },
       onFinal: (txt, alts) => {
-        activeVoiceListener = null
-        if (!activeQuiz || activeQuiz.answered) return
-        activeQuiz.listening = false
+        if (!activeQuiz || activeQuiz.answered) return true
         activeQuiz.lastHeard = txt
         // Try primary transcript and alternatives for best child-speech tolerance
         let matched = parseSpokenAnswer(txt, q)
@@ -833,15 +832,15 @@ function renderQuizStage() {
           }
         }
         if (matched !== null && matched !== '') {
+          activeVoiceListener = null
+          activeQuiz.listening = false
           showToast(`🎙️ 听到“${txt}” → 识别为：${matched}`)
           submitAnswer(matched)
-        } else {
-          if (micBtn) {
-            micBtn.classList.remove('listening')
-            micBtn.textContent = '🎙️ 再说一次答案'
-          }
-          if (heardEl) heardEl.textContent = `听到“${txt}”，没匹配上选项，再说一遍或点下方按钮吧～`
+          return true
         }
+        // Keep listening if child is just thinking out loud (e.g. "让我想想...")
+        if (heardEl) heardEl.textContent = `听到“${txt}”，继续说出你的答案吧～`
+        return false
       },
       onError: (msg) => {
         activeVoiceListener = null

@@ -141,62 +141,113 @@ export function isSpeechRecognitionSupported() {
   )
 }
 
-export function createVoiceListener({ lang = 'zh-CN', onInterim, onFinal, onEnd, onError }) {
+export function createVoiceListener({
+  lang = 'zh-CN',
+  maxWaitMs = 20000,
+  onInterim,
+  onFinal,
+  onEnd,
+  onError,
+}) {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition
   if (!SR) {
     onError?.('当前浏览器暂不支持语音答题，建议用 Chrome / Edge / Safari，或直接点大按钮答题～')
     return null
   }
-  const rec = new SR()
-  rec.lang = lang
-  rec.continuous = false
-  rec.interimResults = true
-  rec.maxAlternatives = 3
 
-  let finished = false
+  let stopped = false
+  let rec = null
+  let maxTimer = null
 
-  rec.onresult = (event) => {
-    let interim = ''
-    for (let i = event.resultIndex; i < event.results.length; i++) {
-      const r = event.results[i]
-      const text = r[0]?.transcript || ''
-      if (r.isFinal) {
-        finished = true
-        const alts = []
-        for (let k = 0; k < r.length; k++) alts.push(r[k].transcript)
-        onFinal?.(text.trim(), alts)
-        return
-      } else {
-        interim += text
+  const cleanupTimer = () => {
+    if (maxTimer) {
+      clearTimeout(maxTimer)
+      maxTimer = null
+    }
+  }
+
+  const finishAll = (reason) => {
+    if (stopped) return
+    stopped = true
+    cleanupTimer()
+    try { rec?.abort() } catch {}
+    if (reason) onError?.(reason)
+    onEnd?.(false)
+  }
+
+  const startRec = () => {
+    if (stopped) return
+    rec = new SR()
+    rec.lang = lang
+    rec.continuous = true // Stay open while the child thinks!
+    rec.interimResults = true
+    rec.maxAlternatives = 3
+
+    rec.onresult = (event) => {
+      if (stopped) return
+      let interim = ''
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const r = event.results[i]
+        const text = (r[0]?.transcript || '').trim()
+        if (r.isFinal && text) {
+          const alts = []
+          for (let k = 0; k < r.length; k++) alts.push(r[k].transcript)
+          // Return true from onFinal to indicate answer was accepted and listening should stop
+          const accepted = onFinal?.(text, alts)
+          if (accepted) {
+            stopped = true
+            cleanupTimer()
+            try { rec.abort() } catch {}
+            onEnd?.(true)
+            return
+          }
+        } else if (text) {
+          interim += text
+        }
+      }
+      if (interim) onInterim?.(interim)
+    }
+
+    rec.onerror = (e) => {
+      if (stopped || e.error === 'aborted') return
+      // Ignore transient silence so child has plenty of time to think
+      if (e.error === 'no-speech') return
+      const msgMap = {
+        'not-allowed': '请允许浏览器使用麦克风，才能语音答题哦！',
+        'service-not-allowed': '请允许浏览器使用麦克风，才能语音答题哦！',
+        network: '语音识别网络有点卡，可直接点下面按钮答题～',
+      }
+      finishAll(msgMap[e.error] || `语音识别提示：${e.error}`)
+    }
+
+    rec.onend = () => {
+      // Auto-resume silently if browser timed out early before maxWaitMs
+      if (!stopped) {
+        setTimeout(() => {
+          if (!stopped) startRec()
+        }, 120)
       }
     }
-    if (interim) onInterim?.(interim)
-  }
 
-  rec.onerror = (e) => {
-    if (e.error === 'aborted') return
-    const msgMap = {
-      'not-allowed': '请允许浏览器使用麦克风，才能语音答题哦！',
-      'no-speech': '刚刚没听清，再按一下大声说一遍吧～',
-      network: '语音识别网络有点卡，可直接点下面按钮答题～',
+    try {
+      rec.start()
+    } catch {
+      finishAll('麦克风正在忙，请稍后再试一下～')
     }
-    onError?.(msgMap[e.error] || `语音识别提示：${e.error}`)
   }
 
-  rec.onend = () => {
-    onEnd?.(finished)
-  }
+  // Patient 20-second listening window so 1st graders never feel rushed
+  maxTimer = setTimeout(() => {
+    finishAll('等了 20 秒没听到答案，想好后再点麦克风说哦～')
+  }, maxWaitMs)
 
-  try {
-    rec.start()
-  } catch {
-    onError?.('麦克风正在忙，请稍后再试一下～')
-    return null
-  }
+  startRec()
 
   return {
     stop() {
-      try { rec.abort() } catch {}
+      stopped = true
+      cleanupTimer()
+      try { rec?.abort() } catch {}
     },
   }
 }
