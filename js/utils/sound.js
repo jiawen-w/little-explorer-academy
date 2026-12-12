@@ -32,6 +32,21 @@ ttsAudio.preload = 'auto'
 let speakQueue = []
 let speakSessionId = 0
 let cachedVoices = []
+let nativeTtsCallbacks = new Map()
+
+if (typeof window !== 'undefined') {
+  window.__onNativeTtsDone = (utteranceId) => {
+    const cb = nativeTtsCallbacks.get(utteranceId)
+    if (cb) {
+      nativeTtsCallbacks.delete(utteranceId)
+      cb()
+    }
+  }
+}
+
+export function isAndroidApp() {
+  return typeof window !== 'undefined' && Boolean(window.AndroidTTS)
+}
 
 function refreshVoices() {
   if (typeof window !== 'undefined' && window.speechSynthesis) {
@@ -291,6 +306,10 @@ async function speakWithCustomEdgeTts(text, isEnglish, sessionId, onDone, onFail
 export function stopSpeaking() {
   speakSessionId++
   speakQueue = []
+  nativeTtsCallbacks.clear()
+  if (isAndroidApp()) {
+    try { window.AndroidTTS.stop() } catch {}
+  }
   try {
     ttsAudio.onended = null
     ttsAudio.onerror = null
@@ -318,6 +337,23 @@ export function speakText(rawText, onDone) {
   stopSpeaking()
   const mySession = speakSessionId
   const isEnglish = /[a-zA-Z]{5,}/.test(normalized) && !/[\u4e00-\u9fa5]/.test(normalized)
+
+  // 0. Inside Android APK: use native Android TextToSpeech bridge (100% reliable, works offline too!)
+  if (isAndroidApp() && !customTtsUrl) {
+    try {
+      const uid = `u_${mySession}_${Date.now()}`
+      const isKid = ttsEngine === 'ms-girl' || ttsEngine === 'ms-boy'
+      const rate = isEnglish ? 0.9 : 0.96
+      const pitch = ttsEngine === 'ms-girl' ? 1.25 : ttsEngine === 'ms-boy' ? 1.15 : 1.02
+      if (onDone) {
+        nativeTtsCallbacks.set(uid, () => {
+          if (mySession === speakSessionId) onDone()
+        })
+      }
+      window.AndroidTTS.speak(normalized, isEnglish, rate, pitch, uid)
+      return
+    } catch {}
+  }
 
   // 1. User explicitly chose local system voice
   if (ttsEngine === 'local') {

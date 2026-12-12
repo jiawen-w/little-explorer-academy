@@ -1,4 +1,10 @@
-import { PETS, getPetLevel, renderPetSvg } from './utils/pets.js'
+import { PETS, PET_ACCESSORIES, getPetLevel, renderPetSvg } from './utils/pets.js'
+import {
+  pickRandomMonster,
+  buildVisualCountingHtml,
+  STICKERS,
+  drawRandomSticker,
+} from './utils/funEngine.js'
 import {
   parseSpokenAnswer,
   isSpeechRecognitionSupported,
@@ -22,6 +28,7 @@ import {
   getPreferredLocalVoice,
   setCustomTtsConfig,
   getCustomTtsConfig,
+  isAndroidApp,
 } from './utils/sound.js'
 
 const STORAGE_KEY = 'little_explorer_state_v1'
@@ -67,9 +74,12 @@ function loadState() {
     subject: 'all',
     semester: 'all',
     petId: 'dino',
+    petAccessory: 'none',
+    ownedAccessories: ['none'],
+    ownedStickers: [],
     petXp: 0,
-    stars: 30, // Welcome gift so kids can feed pet right away too!
-    totalStarsEarned: 30,
+    stars: 40, // Welcome gift so kids can immediately try Gacha / feeding / dress-up!
+    totalStarsEarned: 40,
     totalCorrect: 0,
     bestStreak: 0,
     fixedWrongCount: 0,
@@ -101,6 +111,7 @@ let searchKeyword = ''
 let activeQuiz = null
 let activeVoiceListener = null
 let autoNextTimer = null
+let bubbleTimer = null
 
 const stageEl = document.getElementById('appStage')
 const quizModal = document.getElementById('quizModal')
@@ -242,27 +253,52 @@ async function renderMapView() {
   stageEl.innerHTML = `
     <!-- Pet Buddy Welcome Hero -->
     <section class="buddy-hero">
-      <div style="cursor:pointer;" id="heroPetClick" title="点我去宠物屋喂食！">
-        ${renderPetSvg(pet.id, 'happy', petLv.level)}
+      <div style="cursor:pointer;" id="heroPetClick" title="点我去宠物屋换装喂食！">
+        ${renderPetSvg(pet.id, 'happy', petLv.level, state.petAccessory)}
       </div>
       <div>
         <div class="speech-bubble">
-          👋 嗨！我是${pet.name}，今天我们在 <strong>${islandMeta.name}·${islandMeta.island}</strong> 探险！
+          👋 嗨！我是${pet.name}，今天我们在 <strong>${islandMeta.name}·${islandMeta.island}</strong> 打怪寻宝！
         </div>
         <h1 class="hero-headline">
-          点亮星星地图，一起打怪升级吧！
+          打败捣蛋小怪兽，收集稀有贴纸吧！
         </h1>
         <div style="font-size:13px;color:var(--ink-soft);font-weight:700;">
-          ${petLv.badge} Lv.${petLv.level} ${petLv.title} · 本年级已点亮 <strong style="color:var(--green-dark);">${gradeDoneCount} / ${topics.length}</strong> 关
+          ${petLv.badge} Lv.${petLv.level} ${petLv.title} · 已集贴纸 <strong style="color:var(--pink-dark);">${state.ownedStickers.length}/${STICKERS.length}</strong> · 已点亮 <strong style="color:var(--green-dark);">${gradeDoneCount}/${topics.length}</strong> 关
         </div>
         <div class="xp-track">
           <div class="xp-fill" style="width:${petLv.pct}%;"></div>
         </div>
       </div>
       <div style="display:flex;flex-direction:column;gap:10px;">
-        <button class="kbtn kbtn-orange" id="btnDailyAdventure">🎯 今日 5 题大冒险</button>
+        <button class="kbtn kbtn-orange" id="btnDailyAdventure">⚔️ 今日打怪大冒险</button>
         <button class="kbtn kbtn-green kbtn-sm" id="btnQuickStart">🚀 接着上次继续闯关</button>
       </div>
+    </section>
+
+    <!-- 3 Fun Kid Game Lobby Cards -->
+    <section class="game-lobby-strip">
+      <button class="lobby-card c-sky" id="btnBubbleGame">
+        <div class="lobby-emoji">🎈</div>
+        <div>
+          <div style="font-size:16px;font-weight:900;color:#0369a1;">泡泡口算大作战</div>
+          <div style="font-size:12px;color:#0c4a6e;font-weight:700;margin-top:3px;">30 秒点破彩色算式泡泡，狂赚星星币！</div>
+        </div>
+      </button>
+      <button class="lobby-card c-pink" id="btnLobbyGacha">
+        <div class="lobby-emoji">🎁</div>
+        <div>
+          <div style="font-size:16px;font-weight:900;color:#be123c;">惊喜扭蛋机</div>
+          <div style="font-size:12px;color:#881337;font-weight:700;margin-top:3px;">20 款稀有 SSR 恐龙/火箭贴纸等你抽！</div>
+        </div>
+      </button>
+      <button class="lobby-card c-orange" id="btnLobbyDress">
+        <div class="lobby-emoji">🕶️</div>
+        <div>
+          <div style="font-size:16px;font-weight:900;color:#c2410c;">宠物换装 &amp; 零食铺</div>
+          <div style="font-size:12px;color:#9a3412;font-weight:700;margin-top:3px;">给小伙伴戴墨镜、蝴蝶结和太空头盔！</div>
+        </div>
+      </button>
     </section>
 
     <!-- 6 Grade Islands -->
@@ -306,6 +342,9 @@ async function renderMapView() {
 
   // Bindings
   stageEl.querySelector('#heroPetClick').addEventListener('click', () => switchView('pet'))
+  stageEl.querySelector('#btnLobbyGacha').addEventListener('click', () => switchView('gacha'))
+  stageEl.querySelector('#btnLobbyDress').addEventListener('click', () => switchView('pet'))
+  stageEl.querySelector('#btnBubbleGame').addEventListener('click', startBubbleMathGame)
   stageEl.querySelector('#btnDailyAdventure').addEventListener('click', startDailyAdventure)
   stageEl.querySelector('#btnQuickStart').addEventListener('click', () => {
     const nextTopic = topics.find((t) => !state.completedTopics.includes(t.id)) || topics[0]
@@ -407,6 +446,7 @@ function startTopicQuiz(topic) {
     mode: 'topic',
     title: topic.name,
     topic,
+    monster: pickRandomMonster(),
     questions: qs,
     index: 0,
     correctCount: 0,
@@ -449,8 +489,9 @@ function startDailyAdventure() {
   if (!picked.length) return showToast('当前年级暂无题目')
   activeQuiz = {
     mode: 'daily',
-    title: `🎯 ${state.grade}年级 · 今日 5 题大冒险`,
+    title: `⚔️ ${state.grade}年级 · 今日打怪大冒险`,
     topic: null,
+    monster: pickRandomMonster(),
     questions: picked,
     index: 0,
     correctCount: 0,
@@ -470,6 +511,7 @@ function startSingleWrongQuiz(wrongEntry) {
     mode: 'review',
     title: `🎒 错题大作战 · ${wrongEntry.topicName}`,
     topic: allTopicsIndex.get(wrongEntry.topicId) || null,
+    monster: pickRandomMonster(),
     questions: [{ ...wrongEntry.q, topicId: wrongEntry.topicId, topicName: wrongEntry.topicName, grade: wrongEntry.grade }],
     index: 0,
     correctCount: 0,
@@ -528,21 +570,26 @@ function renderQuizStage() {
     quizCard.innerHTML = `
       <div style="text-align:center;padding:12px 6px;">
         <div style="display:flex;justify-content:center;margin-bottom:8px;">
-          ${renderPetSvg(pet.id, 'excited', petLv.level)}
+          ${renderPetSvg(pet.id, 'excited', petLv.level, state.petAccessory)}
         </div>
         <h2 style="font-size:26px;font-weight:900;color:var(--orange-dark);margin-bottom:8px;">
-          🎉 闯关大成功！你真棒！
+          🎉 打败${activeQuiz.monster?.name || '小怪兽'}啦！你真棒！
         </h2>
         <p style="font-size:15px;color:var(--ink-soft);font-weight:700;margin-bottom:18px;">
-          本次答对 <strong>${activeQuiz.correctCount} / ${activeQuiz.questions.length}</strong> 题，获得通关宝箱 <strong style="color:#ca8a04;">+${activeQuiz.correctCount > 0 ? bonus : 0} ⭐ 星星币</strong>！
+          本次答对 <strong>${activeQuiz.correctCount} / ${activeQuiz.questions.length}</strong> 题，爆出大宝箱 <strong style="color:#ca8a04;">+${activeQuiz.correctCount > 0 ? bonus : 0} ⭐ 星星币</strong>！
         </p>
         <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap;">
-          <button class="kbtn kbtn-orange" id="btnFinishClose">🗺️ 返回探险岛</button>
+          <button class="kbtn kbtn-orange" id="btnFinishGacha">🎁 去抽扭蛋机</button>
           <button class="kbtn kbtn-green" id="btnFinishPet">🍎 去喂小伙伴</button>
+          <button class="kbtn kbtn-white" id="btnFinishClose">🗺️ 返回地图</button>
         </div>
       </div>
     `
     quizCard.querySelector('#btnFinishClose').addEventListener('click', closeQuiz)
+    quizCard.querySelector('#btnFinishGacha').addEventListener('click', () => {
+      closeQuiz()
+      switchView('gacha')
+    })
     quizCard.querySelector('#btnFinishPet').addEventListener('click', () => {
       closeQuiz()
       switchView('pet')
@@ -564,6 +611,11 @@ function renderQuizStage() {
   const prereqIds = depsMap[q.topicId] || []
   const prereqTopics = prereqIds.map((id) => allTopicsIndex.get(id)).filter(Boolean).slice(0, 2)
 
+  const monster = activeQuiz.monster || pickRandomMonster()
+  const totalHp = activeQuiz.questions.length
+  const remainHp = Math.max(0, totalHp - activeQuiz.correctCount)
+  const visualHelperHtml = buildVisualCountingHtml(q.prompt)
+
   quizCard.innerHTML = `
     <div class="quiz-top">
       <button class="kbtn kbtn-white kbtn-sm" id="btnQuizClose">✕ 退出</button>
@@ -573,16 +625,29 @@ function renderQuizStage() {
       </span>
     </div>
 
-    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
-      <span style="font-size:13px;font-weight:800;color:var(--orange-dark);">📍 ${escapeHtml(activeQuiz.title)}</span>
-      <div style="display:flex;gap:8px;align-items:center;">
-        ${activeQuiz.streak >= 2 ? `<span style="background:#fef3c7;color:#b45309;padding:4px 10px;border-radius:99px;font-size:12px;font-weight:900;">🔥 ${activeQuiz.streak} 连击</span>` : ''}
-        <button class="kbtn kbtn-blue kbtn-sm" id="btnSpeakQ">🔊 听老师读题</button>
+    <!-- Monster Battle Arena -->
+    <div class="monster-arena ${activeQuiz.answered && activeQuiz.lastCorrect ? 'hit' : ''}">
+      ${monster.svg}
+      <div style="flex:1;min-width:0;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
+          <span style="font-size:14px;font-weight:900;color:${monster.color};">⚔️ ${monster.name}</span>
+          <div style="display:flex;gap:6px;align-items:center;">
+            ${activeQuiz.streak >= 2 ? `<span style="background:#fef3c7;color:#b45309;padding:3px 9px;border-radius:99px;font-size:11px;font-weight:900;">🔥 ${activeQuiz.streak} 连击</span>` : ''}
+            <button class="kbtn kbtn-blue kbtn-sm" id="btnSpeakQ">🔊 听读题</button>
+          </div>
+        </div>
+        <div style="font-size:12px;color:var(--ink-soft);font-weight:700;margin-top:2px;">
+          ${activeQuiz.answered && activeQuiz.lastCorrect ? `💥 ${monster.hurt}` : monster.taunt}
+        </div>
+        <div class="hp-hearts" title="怪兽剩余体力">
+          ${'❤️'.repeat(remainHp)}${'🤍'.repeat(totalHp - remainHp)}
+        </div>
       </div>
     </div>
 
     <div class="question-box">
       <div class="question-text">${escapeHtml(q.prompt)}</div>
+      ${visualHelperHtml}
     </div>
 
     ${
@@ -902,6 +967,7 @@ function renderQuizStage() {
 
 function closeQuiz() {
   clearTimeout(autoNextTimer)
+  clearInterval(bubbleTimer)
   stopSpeaking()
   if (activeVoiceListener) {
     activeVoiceListener.stop()
@@ -914,6 +980,135 @@ function closeQuiz() {
 }
 
 /* ==========================================================================
+   MINI-GAME: 30s Bubble Pop Math Game (Super Fun for 1st Graders!)
+   ========================================================================== */
+function startBubbleMathGame() {
+  playPopSound()
+  stopSpeaking()
+  clearInterval(bubbleTimer)
+  quizModal.classList.add('open')
+  quizModal.setAttribute('aria-hidden', 'false')
+
+  let timeLeft = 30
+  let score = 0
+  let combo = 0
+  let targetAns = 0
+  let exprText = ''
+
+  const nextRound = () => {
+    const isAdd = Math.random() < 0.58
+    const maxN = state.grade <= 1 ? 10 : 20
+    let a, b
+    if (isAdd) {
+      a = 1 + Math.floor(Math.random() * (maxN - 2))
+      b = 1 + Math.floor(Math.random() * (maxN - a))
+      targetAns = a + b
+      exprText = `${a} ＋ ${b} ＝ ？`
+    } else {
+      a = 2 + Math.floor(Math.random() * (maxN - 1))
+      b = 1 + Math.floor(Math.random() * (a - 1))
+      targetAns = a - b
+      exprText = `${a} － ${b} ＝ ？`
+    }
+
+    const opts = new Set([targetAns])
+    while (opts.size < 5) {
+      const fake = Math.max(0, targetAns + Math.floor(Math.random() * 9) - 4)
+      opts.add(fake)
+    }
+    const shuffled = Array.from(opts).sort(() => Math.random() - 0.5)
+    const arena = quizCard.querySelector('#bubbleArena')
+    const exprEl = quizCard.querySelector('#bubbleExpr')
+    if (exprEl) exprEl.textContent = exprText
+    if (!arena) return
+
+    arena.innerHTML = ''
+    const slots = [
+      { left: 10, top: 24 },
+      { left: 38, top: 12 },
+      { left: 68, top: 26 },
+      { left: 22, top: 56 },
+      { left: 58, top: 54 },
+    ]
+    shuffled.forEach((val, idx) => {
+      const btn = document.createElement('button')
+      btn.className = 'math-bubble'
+      btn.textContent = val
+      btn.style.left = `${slots[idx].left + Math.floor(Math.random() * 8)}%`
+      btn.style.top = `${slots[idx].top + Math.floor(Math.random() * 8)}%`
+      btn.addEventListener('click', () => {
+        if (val === targetAns) {
+          score++
+          combo++
+          playCorrectSound()
+          if (combo % 3 === 0) fireConfetti()
+          const sEl = quizCard.querySelector('#bubbleScore')
+          if (sEl) sEl.textContent = score
+          nextRound()
+        } else {
+          combo = 0
+          playWrongSound()
+          btn.style.opacity = '0.35'
+          btn.disabled = true
+        }
+      })
+      arena.appendChild(btn)
+    })
+  }
+
+  quizCard.innerHTML = `
+    <div class="quiz-top">
+      <button class="kbtn kbtn-white kbtn-sm" id="btnCloseBubble">✕ 退出</button>
+      <div style="font-size:16px;font-weight:900;color:#0369a1;">🎈 泡泡口算大作战</div>
+      <span style="font-size:15px;font-weight:900;color:var(--orange-dark);">⏱️ <span id="bubbleTime">30</span>s</span>
+    </div>
+    <div style="text-align:center;background:#fff;border:3px solid var(--border);border-radius:18px;padding:14px;">
+      <div style="font-size:12px;font-weight:800;color:var(--ink-soft);">点破正确答案的彩色泡泡！（已戳破 <strong id="bubbleScore" style="color:var(--green-dark);">0</strong> 个）</div>
+      <div id="bubbleExpr" style="font-size:32px;font-weight:900;color:var(--ink);margin-top:4px;"></div>
+    </div>
+    <div class="bubble-arena" id="bubbleArena"></div>
+  `
+
+  quizCard.querySelector('#btnCloseBubble').addEventListener('click', closeQuiz)
+  nextRound()
+
+  bubbleTimer = setInterval(() => {
+    timeLeft--
+    const tEl = quizCard.querySelector('#bubbleTime')
+    if (tEl) tEl.textContent = timeLeft
+    if (timeLeft <= 0) {
+      clearInterval(bubbleTimer)
+      const reward = score * 5
+      state.stars += reward
+      state.totalStarsEarned += reward
+      state.petXp += score * 3
+      state.totalCorrect += score
+      saveState()
+      updateHud()
+      playLevelUpSound()
+      fireConfetti()
+      quizCard.innerHTML = `
+        <div style="text-align:center;padding:20px 10px;">
+          <div style="font-size:58px;margin-bottom:8px;">🎈🎉</div>
+          <h2 style="font-size:26px;font-weight:900;color:#0369a1;margin-bottom:8px;">时间到！戳破了 ${score} 个泡泡！</h2>
+          <p style="font-size:15px;font-weight:700;color:var(--ink-soft);margin-bottom:20px;">
+            获得奖励 <strong style="color:#ca8a04;">+${reward} ⭐ 星星币</strong>！
+          </p>
+          <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap;">
+            <button class="kbtn kbtn-orange" id="btnReplayBubble">🔄 再玩一局</button>
+            <button class="kbtn kbtn-green" id="btnBubbleToGacha">🎁 去抽扭蛋机</button>
+            <button class="kbtn kbtn-white" id="btnBubbleDone">返回地图</button>
+          </div>
+        </div>
+      `
+      quizCard.querySelector('#btnReplayBubble').addEventListener('click', startBubbleMathGame)
+      quizCard.querySelector('#btnBubbleToGacha').addEventListener('click', () => { closeQuiz(); switchView('gacha') })
+      quizCard.querySelector('#btnBubbleDone').addEventListener('click', closeQuiz)
+    }
+  }, 1000)
+}
+
+/* ==========================================================================
    VIEW 2: My Pet House
    ========================================================================== */
 function renderPetView() {
@@ -921,10 +1116,10 @@ function renderPetView() {
   const lv = getPetLevel(state.petXp)
 
   stageEl.innerHTML = `
-    <div style="display:grid;grid-template-columns:1.1fr 1fr;gap:20px;" class="pet-layout">
+    <div style="display:grid;grid-template-columns:1.05fr 1fr;gap:20px;" class="pet-layout">
       <div class="panel-card" style="text-align:center;">
         <div style="display:flex;justify-content:center;margin-bottom:8px;" id="petStageBox">
-          ${renderPetSvg(pet.id, 'happy', lv.level)}
+          ${renderPetSvg(pet.id, 'happy', lv.level, state.petAccessory)}
         </div>
         <div class="speech-bubble" id="petBubble">
           ${pet.name}：${lv.next ? `再获得 ${lv.next.minXp - state.petXp} 成长值就能进化啦！` : '我已经是最强的彩虹魔法师啦！'}
@@ -938,7 +1133,7 @@ function renderPetView() {
         </div>
 
         <div style="font-size:13px;font-weight:800;color:var(--ink-soft);margin-bottom:10px;">点选更换学习小伙伴（全部免费）：</div>
-        <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
+        <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-bottom:18px;">
           ${PETS.map(
             (p) => `
             <button class="kbtn ${p.id === state.petId ? 'kbtn-orange' : 'kbtn-white'} kbtn-sm" data-pick-pet="${p.id}">
@@ -946,6 +1141,21 @@ function renderPetView() {
             </button>
           `
           ).join('')}
+        </div>
+
+        <div style="border-top:2px dashed var(--border);padding-top:16px;">
+          <div style="font-size:14px;font-weight:900;margin-bottom:10px;">🕶️ 宠物魔法换装间</div>
+          <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
+            ${PET_ACCESSORIES.map((acc) => {
+              const owned = state.ownedAccessories.includes(acc.id)
+              const equipped = state.petAccessory === acc.id
+              return `
+                <button class="kbtn ${equipped ? 'kbtn-green' : owned ? 'kbtn-white' : 'kbtn-yellow'} kbtn-sm" data-acc="${acc.id}">
+                  ${acc.icon} ${acc.name}${owned ? (equipped ? ' ✓' : '') : ` (⭐${acc.cost})`}
+                </button>
+              `
+            }).join('')}
+          </div>
         </div>
       </div>
 
@@ -988,6 +1198,31 @@ function renderPetView() {
     })
   })
 
+  stageEl.querySelectorAll('[data-acc]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const acc = PET_ACCESSORIES.find((a) => a.id === btn.dataset.acc)
+      if (!acc) return
+      if (!state.ownedAccessories.includes(acc.id)) {
+        if (state.stars < acc.cost) {
+          showToast(`还需要 ${acc.cost - state.stars} 颗星星币才能解锁「${acc.name}」哦！`)
+          return
+        }
+        state.stars -= acc.cost
+        state.ownedAccessories.push(acc.id)
+        playLevelUpSound()
+        fireConfetti()
+        showToast(`🎉 解锁并戴上了「${acc.name}」！`)
+      } else {
+        playPopSound()
+        showToast(`已换装：${acc.name}`)
+      }
+      state.petAccessory = acc.id
+      saveState()
+      updateHud()
+      renderPetView()
+    })
+  })
+
   stageEl.querySelectorAll('[data-feed]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const sn = SNACKS.find((x) => x.id === btn.dataset.feed)
@@ -1008,6 +1243,96 @@ function renderPetView() {
       }
       renderPetView()
     })
+  })
+}
+
+/* ==========================================================================
+   VIEW 3: Gacha Sticker Capsule Machine + Achievements
+   ========================================================================== */
+function renderGachaView() {
+  const unlockedAch = ACHIEVEMENTS.filter((a) => a.check(state)).length
+  stageEl.innerHTML = `
+    <section class="gacha-box">
+      <div class="gacha-machine-icon" id="gachaMachineIcon">🎁</div>
+      <h2 style="font-size:24px;font-weight:900;color:#be123c;margin-bottom:6px;">
+        星星惊喜扭蛋机
+      </h2>
+      <p style="font-size:14px;color:#881337;font-weight:700;margin-bottom:16px;">
+        花 <strong>20 ⭐ 星星币</strong> 扭一颗盲盒扭蛋，收集 20 款超萌稀有贴纸！（当前拥有 ⭐ ${state.stars}）
+      </p>
+      <button class="kbtn kbtn-orange" id="btnPullGacha" ${state.stars < 20 ? 'disabled' : ''}>
+        🎰 扭一颗惊喜扭蛋（⭐ 20 币）
+      </button>
+      <div id="gachaPrizeBanner" style="margin-top:14px;"></div>
+    </section>
+
+    <div class="panel-card" style="margin-bottom:20px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:8px;">
+        <h3 style="font-size:19px;font-weight:900;">📖 我的贴纸收集册（${state.ownedStickers.length} / ${STICKERS.length}）</h3>
+        <span style="font-size:12px;font-weight:800;color:var(--ink-soft);">👑 SSR 金卡 4 张 · 💎 R 稀有 6 张 · 🌟 普通 10 张</span>
+      </div>
+      <div class="sticker-grid">
+        ${STICKERS.map((st) => {
+          const owned = state.ownedStickers.includes(st.id)
+          const rCls = st.rarity === 'SSR' ? 'ssr' : st.rarity === 'R' ? 'rare' : ''
+          return `
+            <div class="sticker-card ${owned ? rCls : 'locked'}">
+              <div style="font-size:38px;">${owned ? st.icon : '❓'}</div>
+              <div style="font-size:13px;font-weight:900;">${owned ? st.name : '未解锁贴纸'}</div>
+              <span class="subj-badge" style="background:${st.rarity === 'SSR' ? '#fef08a;color:#854d0e' : st.rarity === 'R' ? '#e0f2fe;color:#0369a1' : '#f3f4f6;color:#6b7280'};">
+                ${st.rarity}
+              </span>
+            </div>
+          `
+        }).join('')}
+      </div>
+    </div>
+
+    <div class="panel-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:8px;">
+        <h3 style="font-size:19px;font-weight:900;">🏅 荣耀成就勋章（${unlockedAch} / ${ACHIEVEMENTS.length}）</h3>
+        <span style="font-size:13px;font-weight:800;color:var(--orange-dark);">累计答对 ${state.totalCorrect} 题 · 最高 ${state.bestStreak} 连击 🔥</span>
+      </div>
+      <div class="topic-grid">
+        ${ACHIEVEMENTS.map((a) => {
+          const ok = a.check(state)
+          return `
+          <div class="topic-card ${ok ? 'done' : ''}" style="cursor:default;opacity:${ok ? 1 : 0.6};text-align:center;align-items:center;justify-content:center;gap:8px;min-height:130px;">
+            <div style="font-size:40px;filter:${ok ? 'none' : 'grayscale(1)'};">${a.icon}</div>
+            <div style="font-size:15px;font-weight:900;">${a.title}</div>
+            <div style="font-size:12px;color:var(--ink-soft);">${a.desc}</div>
+          </div>
+        `
+        }).join('')}
+      </div>
+    </div>
+  `
+
+  stageEl.querySelector('#btnPullGacha').addEventListener('click', () => {
+    if (state.stars < 20) return
+    const iconEl = stageEl.querySelector('#gachaMachineIcon')
+    const btn = stageEl.querySelector('#btnPullGacha')
+    btn.disabled = true
+    iconEl.classList.add('shaking')
+    playPopSound()
+
+    setTimeout(() => {
+      state.stars -= 20
+      const prize = drawRandomSticker(state.ownedStickers)
+      const isNew = !state.ownedStickers.includes(prize.id)
+      if (isNew) state.ownedStickers.push(prize.id)
+      else state.stars += 8 // Duplicate refund!
+      saveState()
+      updateHud()
+      playLevelUpSound()
+      fireConfetti()
+      showToast(
+        isNew
+          ? `🎉 抽到新贴纸 [${prize.rarity}] ${prize.icon} ${prize.name}！`
+          : `抽到重复贴纸 ${prize.icon} ${prize.name}，自动返还 +8 星星币！`
+      )
+      renderGachaView()
+    }, 550)
   })
 }
 
@@ -1150,11 +1475,13 @@ function openParentModal() {
         新题目自动语音读题（推荐一年级孩子开启）
       </label>
 
-      <div style="padding:10px 12px;border-radius:12px;font-size:12px;font-weight:700;background:${msChildVoice ? '#dcfce7' : '#fff7ed'};color:${msChildVoice ? '#166534' : '#9a3412'};">
+      <div style="padding:10px 12px;border-radius:12px;font-size:12px;font-weight:700;background:${isAndroidApp() || msChildVoice ? '#dcfce7' : '#fff7ed'};color:${isAndroidApp() || msChildVoice ? '#166534' : '#9a3412'};">
         ${
-          msChildVoice
-            ? `✓ 已检测到微软原生神经童声：${escapeHtml(msChildVoice.name)}（将自动优先使用！）`
-            : '💡 提示：用 Microsoft Edge 浏览器打开会自动启用微软「晓双/云夏」原生神经童声；其他浏览器/手机默认使用内置童声，也可在下方接入 Edge-TTS 接口。'
+          isAndroidApp()
+            ? '✓ 已启用安卓原生语音引擎（零延迟、离线可用、点击 100% 发声！）'
+            : msChildVoice
+              ? `✓ 已检测到微软原生神经童声：${escapeHtml(msChildVoice.name)}（将自动优先使用！）`
+              : '💡 提示：用 Microsoft Edge 浏览器打开会自动启用微软「晓双/云夏」原生神经童声；其他浏览器默认使用内置童声，也可在下方接入 Edge-TTS 接口。'
         }
       </div>
 
@@ -1259,8 +1586,8 @@ function switchView(view) {
 function renderActiveView() {
   if (currentView === 'map') renderMapView()
   else if (currentView === 'pet') renderPetView()
+  else if (currentView === 'gacha') renderGachaView()
   else if (currentView === 'review') renderReviewView()
-  else if (currentView === 'badges') renderBadgesView()
 }
 
 document.querySelectorAll('.mode-tab').forEach((btn) => {

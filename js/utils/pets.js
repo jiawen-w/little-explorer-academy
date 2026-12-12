@@ -47,13 +47,65 @@ export function getPetLevel(xp) {
   return { ...current, next, pct }
 }
 
-export function renderPetSvg(petId, mood = 'happy', level = 1) {
+export const PET_ACCESSORIES = [
+  { id: 'none', name: '原装可爱', icon: '✨', cost: 0 },
+  { id: 'shades', name: '酷炫墨镜', icon: '🕶️', cost: 20 },
+  { id: 'bow', name: '元气蝴蝶结', icon: '🎀', cost: 20 },
+  { id: 'hat', name: '魔法礼帽', icon: '🎩', cost: 35 },
+  { id: 'helmet', name: '太空头盔', icon: '🚀', cost: 50 },
+]
+
+function renderAccessorySvg(accId) {
+  if (accId === 'shades') {
+    return `
+      <g>
+        <rect x="44" y="64" width="28" height="16" rx="5" fill="#111827" stroke="#facc15" stroke-width="2.5"/>
+        <rect x="84" y="64" width="28" height="16" rx="5" fill="#111827" stroke="#facc15" stroke-width="2.5"/>
+        <line x1="72" y1="71" x2="84" y2="71" stroke="#facc15" stroke-width="3"/>
+        <line x1="49" y1="68" x2="56" y2="75" stroke="#fff" stroke-width="2" opacity="0.65"/>
+        <line x1="89" y1="68" x2="96" y2="75" stroke="#fff" stroke-width="2" opacity="0.65"/>
+      </g>
+    `
+  }
+  if (accId === 'bow') {
+    return `
+      <g>
+        <path d="M78 40 L58 30 L62 48 Z" fill="#fb7185" stroke="#be123c" stroke-width="2.2" stroke-linejoin="round"/>
+        <path d="M78 40 L98 30 L94 48 Z" fill="#fb7185" stroke="#be123c" stroke-width="2.2" stroke-linejoin="round"/>
+        <circle cx="78" cy="40" r="6" fill="#fda4af" stroke="#be123c" stroke-width="2.2"/>
+      </g>
+    `
+  }
+  if (accId === 'hat') {
+    return `
+      <g>
+        <ellipse cx="78" cy="40" rx="34" ry="7" fill="#4c1d95" stroke="#2e1065" stroke-width="2.5"/>
+        <path d="M56 39 L64 12 L92 12 L100 39 Z" fill="#6d28d9" stroke="#2e1065" stroke-width="2.5" stroke-linejoin="round"/>
+        <rect x="59" y="30" width="38" height="6" rx="3" fill="#facc15"/>
+      </g>
+    `
+  }
+  if (accId === 'helmet') {
+    return `
+      <g>
+        <circle cx="78" cy="79" r="54" fill="rgba(186,230,253,0.18)" stroke="#38bdf8" stroke-width="3.5"/>
+        <path d="M40 52 Q52 38 68 36" fill="none" stroke="#ffffff" stroke-width="4" stroke-linecap="round" opacity="0.75"/>
+      </g>
+    `
+  }
+  return ''
+}
+
+export function renderPetSvg(petId, mood = 'happy', level = 1, accessoryId = 'none') {
+  const accSvg = renderAccessorySvg(accessoryId)
   const crown =
-    level >= 4
-      ? '<path d="M52 24 L58 10 L68 20 L78 8 L88 20 L98 10 L104 24 Z" fill="#facc15" stroke="#d97706" stroke-width="2.5" stroke-linejoin="round"/>'
-      : level >= 3
-        ? '<path d="M46 28 L78 14 L110 28 L78 40 Z" fill="#334155"/><rect x="64" y="32" width="28" height="8" rx="4" fill="#1e293b"/><circle cx="108" cy="36" r="4" fill="#facc15"/>'
-        : ''
+    accessoryId === 'hat'
+      ? ''
+      : level >= 4
+        ? '<path d="M52 24 L58 10 L68 20 L78 8 L88 20 L98 10 L104 24 Z" fill="#facc15" stroke="#d97706" stroke-width="2.5" stroke-linejoin="round"/>'
+        : level >= 3
+          ? '<path d="M46 28 L78 14 L110 28 L78 40 Z" fill="#334155"/><rect x="64" y="32" width="28" height="8" rx="4" fill="#1e293b"/><circle cx="108" cy="36" r="4" fill="#facc15"/>'
+          : ''
 
   if (petId === 'cat') {
     const eyes =
@@ -83,7 +135,7 @@ export function renderPetSvg(petId, mood = 'happy', level = 1) {
         <!-- Paws -->
         <ellipse cx="56" cy="122" rx="11" ry="8" fill="#fdba74" stroke="#ea580c" stroke-width="3"/>
         <ellipse cx="100" cy="122" rx="11" ry="8" fill="#fdba74" stroke="#ea580c" stroke-width="3"/>
-        ${crown}
+        ${crown}${accSvg}
       </svg>
     `
   }
@@ -116,7 +168,7 @@ export function renderPetSvg(petId, mood = 'happy', level = 1) {
         <!-- Paws -->
         <ellipse cx="56" cy="122" rx="11" ry="8" fill="#1e293b"/>
         <ellipse cx="100" cy="122" rx="11" ry="8" fill="#1e293b"/>
-        ${crown}
+        ${crown}${accSvg}
       </svg>
     `
   }
@@ -143,7 +195,7 @@ export function renderPetSvg(petId, mood = 'happy', level = 1) {
       <!-- Little feet -->
       <ellipse cx="56" cy="123" rx="12" ry="8" fill="#22c55e" stroke="#16a34a" stroke-width="3"/>
       <ellipse cx="100" cy="123" rx="12" ry="8" fill="#22c55e" stroke="#16a34a" stroke-width="3"/>
-      ${crown}
+      ${crown}${accSvg}
     </svg>
   `
 }
